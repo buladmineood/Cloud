@@ -12,6 +12,7 @@ import {
   PLAN_NUMBERS, usageOf,
 } from './plans.js';
 import { CATEGORIES, EOP_FILE, EOP_SOURCE, eopUrl, filterNotices, importStep, REGIONS, stillOpen } from './eop.js';
+import { isEik, lookupCompany } from './registry.js';
 import { CHECKLIST_STATES, defaultChecklist, OPEN_TENDER_STAGES, validateChecklist } from './procurement.js';
 import schema from './schema.json' with { type: 'json' };
 import {
@@ -1176,6 +1177,29 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
   // --- Курсове на ЕЦБ ---
 
   // Референтният курс на ЕЦБ: колко единици от валутата струва 1 EUR към дадена дата (последният публикуван до нея).
+  // Данни за фирма по ЕИК от Търговския регистър (АВ) и VIES. Само за влезли потребители, с кеш за ден,
+  // за да не се натоварва регистърът при повторни справки.
+  async function companyLookup(request, url) {
+    await requireUser(request);
+    const eik = clean(url.searchParams.get('eik'), 13).replace(/s/g, '');
+    if (!isEik(eik)) throw new HttpError(422, 'ЕИК е 9 или 13 цифри.', { eik: 'ЕИК е 9 или 13 цифри.' });
+    const cache = typeof caches !== 'undefined' ? caches.default : null;
+    const key = `https://cache.buladmin.internal/registry/${eik}`;
+    const hit = cache && await cache.match(key).catch(() => null);
+    if (hit) return json(await hit.json());
+    let company;
+    try {
+      company = await lookupCompany(fetchImpl, eik, now().toISOString());
+    } catch (err) {
+      console.error('registry lookup failed', eik, err.message, err.cause?.code || '');
+      if (err.status === 429) throw new HttpError(429, 'Търговският регистър временно ограничава броя на справките. Опитайте след минута или попълнете данните ръчно.');
+      throw new HttpError(502, `Търговският регистър не отговаря. Опитайте отново или попълнете данните ръчно. (${err.message})`);
+    }
+    if (!company) throw new HttpError(404, 'Няма фирма с този ЕИК в Търговския регистър и регистъра на ЮЛНЦ.', { eik: 'Не е намерен.' });
+    if (cache) await cache.put(key, new Response(JSON.stringify(company), { headers: { 'content-type': 'application/json', 'cache-control': 'max-age=86400' } })).catch(() => {});
+    return json(company);
+  }
+
   async function ecbRate(request, url) {
     await orgContext(request);
     const currency = clean(url.searchParams.get('currency'), 3).toUpperCase();
@@ -2166,6 +2190,7 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
 
     if (method === 'GET' && path === '/api/data') return bootstrap(request);
     if (method === 'GET' && path === '/api/rates') return ecbRate(request, url);
+    if (method === 'GET' && path === '/api/lookup/company') return companyLookup(request, url);
     if (method === 'PUT' && (m = path.match(/^\/api\/tenders\/([\w-]{1,40})\/checklist$/))) return saveChecklist(request, m[1]);
     if (method === 'GET' && path === '/api/eop/notices') return eopNotices(request, url);
     if (method === 'POST' && (m = path.match(/^\/api\/eop\/notices\/(\d{1,12})\/follow$/))) return followNotice(request, m[1]);

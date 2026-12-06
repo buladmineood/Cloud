@@ -1,11 +1,12 @@
 import {
   addressLine, api, confirmDialog, downloadCsv, emptyState, fatal, field, formatDate, formatTime, formDialog, formValues, h, icon, linkBox,
   money, mountShell, norm, num, pageHead, parseNum, pill, round2, selectField, setOrg, showError, showFieldErrors, timeAgo, toast, today,
-} from './core.js?v=c6c5e2e1e0';
-import { buildPdf, saveFile } from './pdf.js?v=c6c5e2e1e0';
-import { FORM_GROUPS } from './forms.js?v=c6c5e2e1e0';
-import { balanceConfirmation, cashOrder, handoverProtocol, paymentReminder, ZOP_DOCS, ZOP_NOTE, zopDocument } from './letters.js?v=c6c5e2e1e0';
-import { DEFAULT_COUNTRY, placeAutocomplete } from './places.js?v=c6c5e2e1e0';
+} from './core.js?v=c71a285954';
+import { buildPdf, saveFile } from './pdf.js?v=c71a285954';
+import { FORM_GROUPS } from './forms.js?v=c71a285954';
+import { eikLookup } from './lookup.js?v=c71a285954';
+import { balanceConfirmation, cashOrder, handoverProtocol, paymentReminder, ZOP_DOCS, ZOP_NOTE, zopDocument } from './letters.js?v=c71a285954';
+import { DEFAULT_COUNTRY, placeAutocomplete } from './places.js?v=c71a285954';
 
 let shell;
 let main;
@@ -179,6 +180,7 @@ async function editRecord(entity, record = null, presets = {}) {
   }
   const fields = h('div', { class: 'form__grid' }, def.columns.filter((c) => !c.system && refAllowed(c)).map((c) => inputFor(entity, c, values[c.name])));
   placeAutocomplete(fields);
+  if (entity === 'companies') eikLookup(fields);
   const saved = await formDialog({
     title: record ? `${def.single}: промяна` : `Нов запис: ${def.single.toLowerCase()}`,
     fields,
@@ -971,7 +973,17 @@ function documentEditor(doc, query) {
   const form = h('form', { class: 'form', novalidate: true },
     h('section', { class: 'card stack' },
       h('div', { class: 'form__grid' },
-        h('div', { class: 'field' }, h('label', { for: 'f-companyId' }, protocol ? 'Доставчик (издал фактурата)' : 'Контрагент'), companySelect),
+        h('div', { class: 'field' }, h('label', { for: 'f-companyId' }, protocol ? 'Доставчик (издал фактурата)' : 'Контрагент'),
+          h('div', { class: 'eik-row' }, companySelect, canEdit() && h('button', {
+            class: 'btn btn--ghost btn--small', type: 'button', title: 'Нов контрагент — данните се попълват по ЕИК от Търговския регистър',
+            onclick: async () => {
+              const created = await editRecord('companies');
+              if (!created) return;
+              companySelect.append(h('option', { value: created.id }, created.name));
+              companySelect.value = created.id;
+              fillDeals(created.id);
+            },
+          }, icon('plus', 16), 'Нов по ЕИК'))),
         h('div', { class: 'field' }, h('label', { for: 'f-dealId' }, 'Сделка', h('span', { class: 'field__hint' }, ' (по желание)')), dealSelect),
         protocol && field({ name: 'sourceDocNumber', label: '№ на фактурата на доставчика', value: values.sourceDocNumber, maxlength: 60 }),
         protocol && field({ name: 'sourceDocDate', label: 'Дата на фактурата на доставчика', type: 'date', value: values.sourceDocDate }),
@@ -1647,6 +1659,7 @@ function viewSettings() {
     alert,
     h('div', {}, h('button', { class: 'btn', type: 'submit' }, 'Запазете')));
   placeAutocomplete(form);
+  eikLookup(form);
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     alert.replaceChildren();
@@ -1710,6 +1723,7 @@ function companyForm(options, onCreated) {
     alert,
     h('div', {}, h('button', { class: 'btn', type: 'submit' }, options.freeAllowed || options.platform ? 'Регистрирайте фирмата' : 'Регистрирайте и поискайте абонамент')));
   placeAutocomplete(form);
+  eikLookup(form);
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     alert.replaceChildren();

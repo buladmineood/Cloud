@@ -1,4 +1,4 @@
-import { api, h, showError, showFieldErrors } from './core.js?v=c6c5e2e1e0';
+import { api, h, showError, showFieldErrors } from './core.js?v=c71a285954';
 
 const form = document.getElementById('login-form');
 const alert = document.getElementById('form-alert');

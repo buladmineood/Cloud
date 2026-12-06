@@ -265,3 +265,13 @@ fieldset.field > legend { font-weight: 600; margin-bottom: 8px; }
 .forms-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; }
 .notice { margin: 0; padding: 10px 12px; border-left: 3px solid var(--gold); border-radius: 6px; background: var(--tint); color: var(--ink); }
 a.chip { text-decoration: none; }
+
+/* ЕИК с бутон за справка в Търговския регистър */
+.eik-row { display: flex; gap: 8px; align-items: center; }
+.eik-row > input, .eik-row > select { flex: 1; min-width: 0; }
+.eik-row > input[name="eik"] { min-width: 12ch; }
+.eik-row > .btn { flex: none; white-space: nowrap; }
+.lookup-status { margin: 4px 0 0; }
+.lookup-status:empty { display: none; }
+.lookup-status--ok { color: var(--ink); }
+@media (max-width: 560px) { .eik-row { flex-wrap: wrap; } .eik-row > .btn { width: 100%; justify-content: center; } }

@@ -2,8 +2,8 @@
 // BISS показва избора на сертификат и пита за ПИН; сървърът подписва заявките към BISS със сертификата
 // на услугата, проверява веригата до доставчик от националния списък, срока и отменянето (OCSP) и
 // сглобява CMS подписа. PDF-ът се подписва тук (PAdES, ETSI.CAdES.detached) и не се пази никъде.
-import { api, h, toast } from './core.js?v=ca5c0d6cee';
-import { pdfLibs } from './pdf.js?v=ca5c0d6cee';
+import { api, h, toast } from './core.js?v=94e6fe6ff2';
+import { pdfLibs } from './pdf.js?v=94e6fe6ff2';
 
 const SIG_BYTES = 16384; // място за CMS подписа в PDF (веригата + подписа)
 const PLACEHOLDER = 9999999999;
@@ -19,15 +19,31 @@ const REASONS = {
 };
 
 let found = null;
+const isFirefox = /firefox/i.test(navigator.userAgent);
+// Браузърите питат дали сайтът може да достъпва устройства в локалната мрежа (localhost): Firefox
+// („Достъп до локалната мрежа“) чака отговор до 5 минути, Chrome и Edge — също с прозорец. Затова първият
+// порт се чака дълго, докато потребителят отговори; отказ на връзката (BISS не работи) идва веднага.
+async function probe(port, ms) {
+  try {
+    const res = await fetch(`https://localhost:${port}/version`, { signal: AbortSignal.timeout(ms) });
+    return res.ok ? { port, ...(await res.json()) } : null;
+  } catch (err) {
+    return err.name === 'TimeoutError' || err.name === 'AbortError' ? { timeout: true } : null;
+  }
+}
 async function findBiss(ports) {
   if (found) return found;
-  for (const port of ports) {
-    try {
-      const res = await fetch(`https://localhost:${port}/version`, { signal: AbortSignal.timeout(1500) });
-      if (res.ok) { found = { port, ...(await res.json()) }; return found; }
-    } catch { /* следващият порт */ }
+  toast(`Свързване с BISS… Ако браузърът попита за достъп до ${isFirefox ? 'програми на това устройство' : 'устройства в локалната мрежа'}, изберете „Разреши“.`);
+  let waited = false;
+  for (const [i, port] of ports.entries()) {
+    const r = await probe(port, i === 0 ? 300000 : 2500);
+    if (r?.port) { found = r; return found; }
+    if (r?.timeout) waited = true;
   }
-  throw new Error('BISS не е намерен. Инсталирайте и стартирайте B-Trust BISS (b-trust.bg → Софтуер), включете картата или токена и опитайте отново. При първо ползване браузърът може да поиска разрешение за достъп до локалната мрежа — разрешете го.');
+  const allow = isFirefox
+    ? 'Във Firefox: натиснете иконата вляво от адреса на сайта и разрешете достъпа до програми на това устройство (localhost), после опитайте отново. Ако BISS се ползва за първи път във Firefox, отворете веднъж https://localhost:53952/version и приемете сертификата му.'
+    : 'В Chrome/Edge: натиснете иконата вляво от адреса → „Достъп до локалната мрежа“ → „Разреши“.';
+  throw new Error(`${waited ? 'Браузърът не позволи връзка с BISS.' : 'BISS не е намерен.'} Проверете, че B-Trust BISS е стартиран (b-trust.bg → Софтуер) и картата е включена. ${allow}`);
 }
 
 async function bissCall(port, path, body) {

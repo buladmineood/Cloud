@@ -4,9 +4,9 @@
 //  • по ЗСч — приемо-предавателен протокол, потвърждение на салдо, покана за плащане, касови ордери.
 // Документите по ЗОП са проекти: ако възложителят е дал образец, се ползва неговият. Подписват се с КЕП
 // и се подават само в ЦАИС ЕОП.
-import { addressLine, amountWords, field, formatDate, formDialog, h, money, round2, selectField, today, toast } from './core.js?v=ca5c0d6cee';
-import { buildLetter, saveFile } from './pdf.js?v=ca5c0d6cee';
-import { signedName, signedToast, signPdf } from './kep.js?v=ca5c0d6cee';
+import { addressLine, amountWords, field, formatDate, formDialog, h, money, round2, selectField, today, toast } from './core.js?v=94e6fe6ff2';
+import { buildLetter, saveFile } from './pdf.js?v=94e6fe6ff2';
+import { signedName, signedToast, signPdf } from './kep.js?v=94e6fe6ff2';
 
 // Указанията къде и как се подават документите се показват в портала, а не в самите документи.
 export const ZOP_NOTE = 'Проект с данните на фирмата и поръчката. Ако възложителят е предоставил образец, използвайте неговия. Документите се подписват с КЕП и се подават само в ЦАИС ЕОП (app.eop.bg).';

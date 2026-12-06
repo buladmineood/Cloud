@@ -23,6 +23,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      # Приложението ползва pkijs/asn1js (КЕП); те се инсталират от package-lock.json.
+      - name: Библиотеки
+        working-directory: worker
+        run: npm ci --omit=dev
       - name: Внос
         working-directory: worker
         env:

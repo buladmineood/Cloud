@@ -1,6 +1,6 @@
 // Създава PDF на оферта или фактура в браузъра с pdf-lib и шрифта Onest (кирилица).
 // Библиотеките (около 1,3 MB) се зареждат само при първото създаване на PDF.
-import { addressLine } from './core.js?v=c71a285954';
+import { addressLine } from './core.js?v=ca5c0d6cee';
 
 const NAVY = [16, 41, 76];
 const GOLD = [181, 134, 42];
@@ -274,6 +274,9 @@ export async function buildPdf({ doc, seller, buyer, logo, related, issuedBy }) 
   });
   return pdf.save();
 }
+
+// pdf-lib и шрифтовете (за подписа с КЕП в kep.js).
+export const pdfLibs = () => loadLibs();
 
 export function saveFile(bytes, filename) {
   const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));

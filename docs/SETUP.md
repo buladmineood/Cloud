@@ -136,6 +136,25 @@ node scripts/eop-import.mjs
 
 Локално: `DEV_EOP=1 npm run dev` зарежда истинските обявления в демо сървъра.
 
+### КЕП чрез BISS: сървърен сертификат
+
+BISS приема заявки за подпис само ако са подписани със сертификата на сайта: SHA256withRSA, доверена верига, без самоподписани. Затова Worker-ът подписва всяка заявка със сертификат от Let's Encrypt за `cloud.buladmin.eu`:
+
+- **Проверката на домейна** е HTTP-01 без състояние. Маршрутът `cloud.buladmin.eu/.well-known/acme-challenge/*` води към Worker-а, който отговаря с `<токен>.<ACME_THUMBPRINT>`. Отпечатъкът на ACME акаунта е в `worker/wrangler.toml` и е публичен.
+- **Съхранението:** сертификатът, ключът му и ключът на ACME акаунта са в `BISS/server-cert.json` в общия SharePoint сайт. Криптирани са с AES-GCM, с ключ, изведен от `MS_CERT_PRIVATE_KEY`. Worker-ът ги чете от там и ги пази в паметта до час.
+- **Издаване (веднъж) и ръчно подновяване:**
+
+```
+cd worker
+node scripts/biss-cert.mjs --status   # домейн, отпечатък, срок
+node scripts/biss-cert.mjs            # издава, ако няма или остават под 30 дни
+node scripts/biss-cert.mjs --force    # издава нов сега
+```
+
+- **Автоматично подновяване:** GitHub Actions пуска [.github/workflows/biss-cert.yml](../.github/workflows/biss-cert.yml) всеки понеделник и подновява, когато остават под 30 дни. Ползва същата тайна `MS_CERT_PRIVATE_KEY`.
+
+Доверените доставчици идват от националния списък на КРС: `https://crc.bg/files/_en/TSL_BG.xml`. Кешират се за ден. Демо без карта: `DEV_KEP=1 npm run dev` създава тестов доставчик и сертификат на „Демо Администратор“, а ключът му е в `worker/dev/.kep-user.json`, който не влиза в git.
+
 ### Населени места и пощенски кодове
 
 Файловете в `assets/data/places/` (по един на държава, общо около 12 MB) се правят от GeoNames Postal Codes. Обновяват се рядко, например веднъж годишно:

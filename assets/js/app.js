@@ -1,12 +1,13 @@
 import {
   addressLine, api, confirmDialog, downloadCsv, emptyState, fatal, field, formatDate, formatTime, formDialog, formValues, h, icon, linkBox,
   money, mountShell, norm, num, pageHead, parseNum, pill, round2, selectField, setOrg, showError, showFieldErrors, timeAgo, toast, today,
-} from './core.js?v=c71a285954';
-import { buildPdf, saveFile } from './pdf.js?v=c71a285954';
-import { FORM_GROUPS } from './forms.js?v=c71a285954';
-import { eikLookup } from './lookup.js?v=c71a285954';
-import { balanceConfirmation, cashOrder, handoverProtocol, paymentReminder, ZOP_DOCS, ZOP_NOTE, zopDocument } from './letters.js?v=c71a285954';
-import { DEFAULT_COUNTRY, placeAutocomplete } from './places.js?v=c71a285954';
+} from './core.js?v=ca5c0d6cee';
+import { buildPdf, saveFile } from './pdf.js?v=ca5c0d6cee';
+import { FORM_GROUPS } from './forms.js?v=ca5c0d6cee';
+import { eikLookup } from './lookup.js?v=ca5c0d6cee';
+import { linkKep, reportView, signedName, signedToast, signPdf } from './kep.js?v=ca5c0d6cee';
+import { balanceConfirmation, cashOrder, handoverProtocol, paymentReminder, ZOP_DOCS, ZOP_NOTE, zopDocument } from './letters.js?v=ca5c0d6cee';
+import { DEFAULT_COUNTRY, placeAutocomplete } from './places.js?v=ca5c0d6cee';
 
 let shell;
 let main;
@@ -1202,6 +1203,20 @@ async function viewDocument(id, query) {
           button.disabled = false;
         },
       }, icon('download', 18), 'Изтеглете PDF'),
+      doc.number && h('button', {
+        class: 'btn btn--ghost', type: 'button', title: 'Квалифициран електронен подпис чрез B-Trust BISS; PDF-ът се подписва и сваля, без да се пази',
+        onclick: async (event) => {
+          const button = event.currentTarget;
+          button.disabled = true;
+          try {
+            const signed = await signPdf(await makePdf(doc), { reason: `${doc.docType} № ${doc.number}` });
+            if (signed) { saveFile(signed.bytes, signedName(pdfName(doc))); signedToast(signed.report); }
+          } catch (err) {
+            toast(err.message, 'error');
+          }
+          button.disabled = false;
+        },
+      }, icon('check', 18), 'Подпишете с КЕП'),
       handover,
       canEdit() && doc.docType !== PROTOCOL && ['Издаден', 'Приета', 'Отказана'].includes(doc.docStatus) && h('button', { class: 'btn', type: 'button', onclick: () => sendDialog(doc) }, icon('send', 18), 'Изпратете по имейл'))),
     h('div', { class: 'row no-print' }, pill(doc.docStatus, 'doc'), payable && pill(doc.paymentStatus, 'pay'), actions),
@@ -1481,7 +1496,41 @@ function viewMe() {
           status === 'ok' ? 'Акаунтът е свързан.' : 'Този акаунт вече е свързан с друг потребител.'),
         h('ul', { class: 'linked-list' }, providerRow('google'), providerRow('microsoft')),
         linkAlert),
-      h('section', { class: 'card' }, h('h2', { style: 'margin-bottom:16px' }, me.security.password ? 'Смяна на парола' : 'Парола за вход'), form)));
+      h('section', { class: 'card' }, h('h2', { style: 'margin-bottom:16px' }, me.security.password ? 'Смяна на парола' : 'Парола за вход'), form)),
+    kepCard());
+}
+
+// Вход с КЕП: сертификатът се свързва с профила веднъж (с подпис през BISS), после се влиза само с него.
+function kepCard() {
+  const kep = me.security.kep;
+  const alert = h('div', { 'aria-live': 'polite' });
+  const run = (fn) => async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    alert.replaceChildren();
+    try {
+      const r = await fn();
+      if (r !== null) { me = await api('/me'); viewMe(); }
+    } catch (err) {
+      showError(alert, err.message);
+      if (err.fields?.report) alert.append(reportView(err.fields.report));
+    }
+    button.disabled = false;
+  };
+  return h('section', { class: 'card stack' },
+    h('h2', {}, 'Вход с КЕП'),
+    h('p', { class: 'small muted' }, 'Квалифициран електронен подпис от доставчик в националния списък (Борика B-Trust, Евротръст, Информационно обслужване StampIT, Инфонотари и др.) чрез B-Trust BISS. При свързването се проверяват доставчикът, веригата, срокът и дали сертификатът не е отменен. В системата не се пази ЕГН — само негов необратим отпечатък.'),
+    kep
+      ? h('dl', { class: 'details' },
+        h('dt', {}, 'Титуляр'), h('dd', {}, kep.name || '—'),
+        h('dt', {}, 'Идентификатор'), h('dd', {}, kep.identifier || '—'),
+        h('dt', {}, 'Доставчик'), h('dd', {}, kep.provider || '—'),
+        h('dt', {}, 'Сертификатът изтича'), h('dd', {}, kep.notAfter ? formatDate(kep.notAfter.slice(0, 10)) : '—'))
+      : h('p', { class: 'small' }, 'Не е свързан КЕП.'),
+    alert,
+    h('div', { class: 'row' },
+      h('button', { class: kep ? 'btn btn--ghost btn--small' : 'btn btn--small', type: 'button', onclick: run(() => linkKep()) }, icon('check', 16), kep ? 'Свържете друг КЕП' : 'Свържете КЕП'),
+      kep && h('button', { class: 'btn btn--ghost btn--small', type: 'button', onclick: run(() => api('/me/kep', { method: 'DELETE' })) }, 'Премахнете')));
 }
 
 // --- Членове на организацията (администратор) ---

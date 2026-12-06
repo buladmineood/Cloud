@@ -9,5 +9,12 @@
     "secrets": "node scripts/push-secrets.mjs",
     "stamp": "node scripts/stamp-assets.mjs",
     "deploy": "npx wrangler@4 deploy"
+  },
+  "dependencies": {
+    "asn1js": "^3.0.5",
+    "pkijs": "^3.2.4"
+  },
+  "devDependencies": {
+    "acme-client": "^5.4.0"
   }
 }

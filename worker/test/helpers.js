@@ -15,7 +15,7 @@ export const user = (id, extra = {}) => ({ id, fullName: id.split('@')[0], isAct
 const ORG_TABLES = ['companies', 'contacts', 'deals', 'activities', 'tenders', 'products', 'documents', 'payments', 'audit'];
 export const siteOf = (orgId) => `/sites/cloud-${orgId.toLowerCase()}`;
 
-export function setup(seed = {}, { plan = 'pro', mail = false, fetchImpl, at = '2026-11-14T10:00:00Z' } = {}) {
+export function setup(seed = {}, { plan = 'pro', mail = false, fetchImpl, at = '2026-11-14T10:00:00Z', env: extraEnv = {} } = {}) {
   const all = {
     users: [user('admin@x.bg'), user('user@x.bg'), user('viewer@x.bg'), user('other@y.bg', { googleId: 'google:o' }), user('off@x.bg', { isActive: 'Не' }),
       user('staff@buladmin.eu', { platformRole: 'Администратор на БУЛАДМИН' })],
@@ -46,7 +46,7 @@ export function setup(seed = {}, { plan = 'pro', mail = false, fetchImpl, at = '
     }
   }
   const app = createApp({
-    env: { ...env, MAIL_ENABLED: mail ? 'true' : 'false', MAIL_FROM: 'no-reply@cloud.example' }, store, now: () => new Date(at), ...(fetchImpl && { fetchImpl }),
+    env: { ...env, MAIL_ENABLED: mail ? 'true' : 'false', MAIL_FROM: 'no-reply@cloud.example', ...extraEnv }, store, now: () => new Date(at), ...(fetchImpl && { fetchImpl }),
   });
   const cookies = {};
   const call = async (method, path, { body, raw, type, as, org = 'ORG-A', headers = {} } = {}) => {

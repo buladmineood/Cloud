@@ -1,4 +1,6 @@
-import { api, h, showError, showFieldErrors } from './core.js?v=c71a285954';
+import { api, h, showError, showFieldErrors } from './core.js?v=ca5c0d6cee';
+
+import { loginWithKep } from './kep.js?v=ca5c0d6cee';
 
 const form = document.getElementById('login-form');
 const alert = document.getElementById('form-alert');
@@ -29,12 +31,30 @@ function setMode(value) {
   document.getElementById('password-hint').hidden = !signup;
   document.getElementById('name-field').hidden = !signup;
   document.getElementById('forgot-area').hidden = signup;
+  kepButton.hidden = signup || !kepEnabled;
   for (const label of document.querySelectorAll('.provider-label')) {
     label.textContent = label.textContent.replace(/^(Вход|Регистрация) с/, signup ? 'Регистрация с' : 'Вход с');
   }
   alert.replaceChildren();
   showFieldErrors(form, {});
 }
+// Вход с КЕП (B-Trust BISS): само ако е настроен сървърният сертификат; КЕП-ът се свързва първо от „Профил“.
+const kepButton = document.getElementById('kep-login');
+let kepEnabled = false;
+api('/kep/config').then((cfg) => { kepEnabled = !!cfg.enabled; kepButton.hidden = signup || !kepEnabled; }).catch(() => {});
+kepButton.addEventListener('click', async () => {
+  const box = document.getElementById('login-error');
+  box.hidden = true;
+  kepButton.disabled = true;
+  try {
+    await loginWithKep();
+    location.replace('/app.html');
+  } catch (err) {
+    box.textContent = err.message;
+    box.hidden = false;
+    kepButton.disabled = false;
+  }
+});
 modeLogin.addEventListener('click', () => setMode(false));
 modeSignup.addEventListener('click', () => setMode(true));
 if (location.hash === '#signup') setMode(true);

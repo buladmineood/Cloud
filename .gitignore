@@ -2,3 +2,4 @@ node_modules/
 .wrangler/
 .dev.vars
 .secrets/
+worker/dev/.kep-user.json

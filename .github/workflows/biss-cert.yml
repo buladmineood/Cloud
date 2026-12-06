@@ -1,0 +1,35 @@
+# Сървърен сертификат за BISS (подписване с КЕП): Let's Encrypt за cloud.buladmin.eu.
+# Подновява се, когато остават под 30 дни; иначе задачата не прави нищо. Проверката на домейна е
+# през Worker-а (/.well-known/acme-challenge/*), а сертификатът се пази криптиран в SharePoint.
+# Нужна е тайната MS_CERT_PRIVATE_KEY (същата като за вноса от ЦАИС ЕОП).
+name: Сертификат за BISS
+
+on:
+  schedule:
+    - cron: '30 4 * * 1' # всеки понеделник
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: biss-cert
+  cancel-in-progress: false
+
+jobs:
+  renew:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Библиотеки
+        working-directory: worker
+        run: npm ci
+      - name: Подновяване
+        working-directory: worker
+        env:
+          MS_CERT_PRIVATE_KEY: ${{ secrets.MS_CERT_PRIVATE_KEY }}
+        run: node scripts/biss-cert.mjs

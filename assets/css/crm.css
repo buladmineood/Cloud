@@ -275,3 +275,10 @@ a.chip { text-decoration: none; }
 .lookup-status:empty { display: none; }
 .lookup-status--ok { color: var(--ink); }
 @media (max-width: 560px) { .eik-row { flex-wrap: wrap; } .eik-row > .btn { width: 100%; justify-content: center; } }
+
+/* КЕП: отчет за сертификата */
+.kep-report__verdict { margin: 0; padding: 10px 12px; border-radius: 8px; font-weight: 700; }
+.kep-report__verdict.is-ok { background: rgb(46 125 50 / .12); color: #2e7d32; }
+.kep-report__verdict.is-bad { background: rgb(178 34 34 / .12); color: #b22222; }
+.kep-chain { margin: 0; padding-left: 18px; }
+.kep-chain li { margin: 2px 0; }

@@ -2,7 +2,11 @@ name = "buladmin-cloud-api"
 main = "src/index.js"
 compatibility_date = "2025-09-01"
 workers_dev = false
-routes = [{ pattern = "cloud.buladmin.eu/api/*", zone_name = "buladmin.eu" }]
+# /.well-known/acme-challenge/* — проверката на Let's Encrypt за сървърния сертификат на BISS (scripts/biss-cert.mjs).
+routes = [
+  { pattern = "cloud.buladmin.eu/api/*", zone_name = "buladmin.eu" },
+  { pattern = "cloud.buladmin.eu/.well-known/acme-challenge/*", zone_name = "buladmin.eu" },
+]
 
 # Тайните НЕ са тук. Качват се с `npm run secrets` от worker/.dev.vars; виж docs/SETUP.md.
 [vars]
@@ -18,6 +22,8 @@ MS_CERT_THUMBPRINT = "bj_ulRIfr8ADQUzNsS7q5wWRc_7WqSG9ZOQz1yDl_z8"
 # Кутията в MAIL_FROM има право да праща само от себе си (scripts/setup-mail.ps1, Exchange RBAC).
 MAIL_ENABLED = "true"
 MAIL_FROM = "no-reply@cloud.buladmin.eu"
+# Отпечатък (RFC 7638) на ACME акаунта в Let's Encrypt; публичен. Виж scripts/biss-cert.mjs.
+ACME_THUMBPRINT = "3I8TlbMUUaYYJBGRviuy4tINvW-uULY3MvqtW2Xmt_g"
 
 # Ограничение на опитите за вход и линкове: до 20 заявки в минута от един IP адрес за всеки вид.
 [[ratelimits]]

@@ -5,15 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https://localhost:53952 https://localhost:53953 https://localhost:53954 https://localhost:53955; base-uri 'none'; form-action 'self'">
 <link rel="icon" href="/assets/img/favicon-32.png" sizes="32x32">
 <link rel="apple-touch-icon" href="/assets/img/apple-touch-icon.png">
-<script src="/assets/js/theme.js?v=c71a285954"></script>
-<link rel="stylesheet" href="/assets/css/cloud.css?v=c71a285954">
-<link rel="stylesheet" href="/assets/css/crm.css?v=c71a285954">
+<script src="/assets/js/theme.js?v=ca5c0d6cee"></script>
+<link rel="stylesheet" href="/assets/css/cloud.css?v=ca5c0d6cee">
+<link rel="stylesheet" href="/assets/css/crm.css?v=ca5c0d6cee">
 <title>BulAdmin CRM / BulAdmin ERP</title>
 <meta name="description" content="Клиенти, сделки, задачи, оферти, фактури и плащания на едно място.">
-<script type="module" src="/assets/js/login.js?v=c71a285954"></script>
+<script type="module" src="/assets/js/login.js?v=ca5c0d6cee"></script>
 </head>
 <body>
 <header class="site-header"><div class="wrap site-header__inner"><a class="brand" href="/"><img src="/assets/img/logo-mark.webp" alt="" width="38" height="38"><span class="brand__word">БУЛ<b>АДМИН</b></span><span class="brand__tag">CRM · ERP</span></a></div></header>
@@ -43,6 +43,10 @@
       <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.7 1.2 9.2 3.6l6.9-6.9C35.9 2.4 30.5 0 24 0 14.6 0 6.5 5.4 2.6 13.2l8 6.2C12.5 13.6 17.8 9.5 24 9.5z"/><path fill="#4285F4" d="M46.9 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.9c-.6 3-2.2 5.5-4.7 7.2l7.3 5.7c4.3-4 6.4-9.8 6.4-17.4z"/><path fill="#FBBC05" d="M10.6 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-8-6.2C.9 16.5 0 20.1 0 24s.9 7.5 2.6 10.8l8-6.2z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.3-5.7c-2.2 1.5-5 2.3-8.6 2.3-6.2 0-11.5-4.1-13.4-9.8l-8 6.2C6.5 42.6 14.6 48 24 48z"/></svg>
       <span class="provider-label">Вход с Google</span>
     </a>
+    <button type="button" class="btn btn--provider" id="kep-login" hidden title="Квалифициран електронен подпис чрез B-Trust BISS">
+      <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 10h5M6 14h3"/><circle cx="16.5" cy="12" r="2.5"/></svg>
+      <span>Вход с КЕП</span>
+    </button>
     <div class="divider"><span>или с имейл и парола</span></div>
     <form id="login-form" class="form" novalidate>
       <div class="field" id="name-field" hidden><label for="f-fullName">Име и фамилия</label><input id="f-fullName" name="fullName" type="text" autocomplete="name" maxlength="120"></div>

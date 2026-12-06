@@ -13,6 +13,9 @@ import {
 } from './plans.js';
 import { CATEGORIES, EOP_FILE, EOP_SOURCE, eopUrl, filterNotices, importStep, REGIONS, stillOpen } from './eop.js';
 import { isEik, lookupCompany } from './registry.js';
+import {
+  BISS_PORTS, buildCms, fromB64, loadServerCert, loadTrustedList, publicReport, signedAttributes, signForBiss, toB64, trustedAkis, TSL_URL, validateChain, verifyBissSignature,
+} from './kep.js';
 import { CHECKLIST_STATES, defaultChecklist, OPEN_TENDER_STAGES, validateChecklist } from './procurement.js';
 import schema from './schema.json' with { type: 'json' };
 import {
@@ -100,7 +103,7 @@ const publicUser = (u) => ({
   isActive: u.isActive,
   jobTitle: u.jobTitle || '',
   platformRole: u.platformRole || '',
-  pendingSetup: !u.passwordHash && !u.googleId && !u.microsoftId,
+  pendingSetup: !u.passwordHash && !u.googleId && !u.microsoftId && !u.kepId,
   google: !!u.googleId,
   microsoft: !!u.microsoftId,
   emailVerified: !u.verifyTokenHash || !!u.emailVerifiedAt,
@@ -675,7 +678,7 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
       authenticated: true,
       needsEmailVerification: needsVerification(user),
       user: publicUser(user),
-      security: { password: !!user.passwordHash, google: !!user.googleId, microsoft: !!user.microsoftId },
+      security: { password: !!user.passwordHash, google: !!user.googleId, microsoft: !!user.microsoftId, kep: user.kepId ? parseJson(user.kepInfo, {}) : null },
       orgs: memberships.map(({ member, org }) => ({
         id: org.id, name: org.name, role: member.role, status: paymentDue(org, today()) ? 'Чака плащане' : org.orgStatus, plan: effectivePlan(org, plans, today()).name, dbStatus: org.dbStatus || 'Готова',
       })),
@@ -1176,7 +1179,132 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
 
   // --- Курсове на ЕЦБ ---
 
-  // Референтният курс на ЕЦБ: колко единици от валутата струва 1 EUR към дадена дата (последният публикуван до нея).
+  // --- КЕП чрез BISS: подпис на PDF, вход и свързване с профила ---
+
+  // Копие на националния списък в SharePoint: ползва се, когато сървърът на КРС не отговаря.
+  const TSL_BACKUP = 'BISS/tsl-bg.json';
+  const tslBackup = {
+    get: async () => { const b = await store.downloadPath(TSL_BACKUP); return b ? JSON.parse(new TextDecoder().decode(b)) : null; },
+    put: (list) => store.uploadFile(TSL_BACKUP, new TextEncoder().encode(JSON.stringify(list)), 'application/json'),
+  };
+  const kepTrustedList = () => loadTrustedList(fetchImpl, { nowMs: now().getTime(), backup: tslBackup });
+  // Идентификаторът от сертификата (ЕГН/ЛНЧ по ETSI) не се пази: в профила стои само HMAC от него.
+  const kepIdOf = async (identifier) => {
+    const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(env.PASSWORD_PEPPER || env.SESSION_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    return b64url(new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`kep:${identifier}`))));
+  };
+  const contentHash = async (bytes) => b64url(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
+
+  async function kepServer() {
+    const server = await loadServerCert(store, env, now().getTime());
+    if (!server?.key || !server?.chain?.length) {
+      throw new HttpError(503, 'Подписването с КЕП още не е настроено: липсва сървърният сертификат за BISS. Пишете на БУЛАДМИН.');
+    }
+    return server;
+  }
+
+  async function kepConfig() {
+    const server = await loadServerCert(store, env, now().getTime()).catch(() => null);
+    let akis = [];
+    try { akis = trustedAkis(await kepTrustedList()); } catch { /* без филтър: проверката е на сървъра */ }
+    return json({ enabled: !!server?.key, ports: BISS_PORTS, akis, trustedList: TSL_URL });
+  }
+
+  async function kepCheck(request) {
+    const body = await readBody(request);
+    const report = await validateChain(body.chain, { fetchImpl, trustedList: await kepTrustedList(), now: now() }).catch((err) => { throw new HttpError(err.status || 502, err.message); });
+    return json(publicReport(report));
+  }
+
+  // Подготвя данните за подпис от BISS и ги подписва със сървърния сертификат (изискване на BISS).
+  // purpose: login (вход), link (свързване с профила), pdf (подпис на документ; digest = SHA-256 на PDF).
+  async function kepPrepare(request) {
+    const body = await readBody(request);
+    const purpose = clean(body.purpose, 10);
+    if (!['login', 'link', 'pdf'].includes(purpose)) throw new HttpError(422, 'Невалидна заявка.');
+    const user = purpose === 'login' ? null : await requireUser(request);
+    const server = await kepServer();
+    let contents;
+    if (purpose === 'pdf') {
+      const chain = Array.isArray(body.chain) ? body.chain : [];
+      if (!chain[0]) throw new HttpError(422, 'Изберете сертификат.');
+      contents = await signedAttributes(chain[0], clean(body.digest, 100)).catch((err) => { throw new HttpError(422, err.message); });
+    } else {
+      // Еднократно предизвикателство: какво, за кого, кога — за да не може подписът да се ползва повторно.
+      contents = new TextEncoder().encode(JSON.stringify({ service: 'BulAdmin Cloud', origin: env.APP_ORIGIN, purpose, user: user?.id || '', nonce: randomToken(16), at: nowIso() }));
+    }
+    const token = await signToken({ k: 'kep', p: purpose, h: await contentHash(contents), u: user?.id || '' }, env.SESSION_SECRET, 600);
+    return json({
+      token,
+      contents: toB64(contents),
+      signedContents: await signForBiss(server, contents),
+      // По един сертификат за всеки елемент на signedContents: сертификатът на сайта, без веригата.
+      signedContentsCert: [server.chain[0]],
+      confirmText: purpose === 'pdf' ? ['hash'] : [purpose === 'login' ? 'Вход в BulAdmin Cloud' : 'Свързване на КЕП с профила в BulAdmin Cloud'],
+    });
+  }
+
+  // Общата проверка след BISS: токенът, данните, подписът и сертификатът.
+  async function kepVerified(request, purpose) {
+    const body = await readBody(request);
+    const token = await verifyToken(body.token, env.SESSION_SECRET, now().getTime());
+    if (!token || token.k !== 'kep' || token.p !== purpose) throw new HttpError(400, 'Заявката за подпис е изтекла. Опитайте отново.');
+    const contents = fromB64(body.contents);
+    if (await contentHash(contents) !== token.h) throw new HttpError(400, 'Подписаните данни не съвпадат със заявката.');
+    const chain = Array.isArray(body.chain) ? body.chain.slice(0, 8) : [];
+    if (!chain[0] || !body.signature) throw new HttpError(422, 'Липсва подпис или сертификат.');
+    const valid = await verifyBissSignature(chain[0], contents, body.signature).catch(() => false);
+    if (!valid) throw new HttpError(422, 'Подписът не съответства на сертификата.');
+    const report = await validateChain(chain, { fetchImpl, trustedList: await kepTrustedList(), now: now() }).catch((err) => { throw new HttpError(err.status || 502, err.message); });
+    return { body, token, contents, chain, report };
+  }
+
+  async function kepCompletePdf(request) {
+    const user = await requireUser(request);
+    const { body, token, contents, chain, report } = await kepVerified(request, 'pdf');
+    if (token.u !== user.id) throw new HttpError(403, 'Заявката е на друг потребител.');
+    return json({ cms: toB64(buildCms(chain, contents, body.signature)), report: publicReport(report) });
+  }
+
+  async function kepLink(request) {
+    const user = await requireUser(request);
+    const { token, report } = await kepVerified(request, 'link');
+    if (token.u !== user.id) throw new HttpError(403, 'Заявката е на друг потребител.');
+    if (!report.ok) throw new HttpError(422, `Сертификатът не може да се ползва за вход: ${report.errors.join(' ')}`, { report: publicReport(report) });
+    if (!report._identifier) throw new HttpError(422, 'В сертификата няма идентификатор на лицето (ЕГН/ЛНЧ), по който да се влиза.');
+    const kepId = await kepIdOf(report._identifier);
+    const taken = (await store.find('users', 'kepId', kepId)).find((u) => u.id !== user.id);
+    if (taken) throw new HttpError(409, 'Този КЕП вече е свързан с друг профил.');
+    const kepInfo = JSON.stringify({ name: report.signer.name, identifier: report.signer.identifier, provider: report.provider?.name || '', notAfter: report.signer.notAfter, linkedAt: nowIso() });
+    await store.update('users', user.id, { kepId, kepInfo });
+    return json({ ok: true, kep: JSON.parse(kepInfo), report: publicReport(report) });
+  }
+
+  async function kepUnlink(request) {
+    const user = await requireUser(request);
+    await store.update('users', user.id, { kepId: '', kepInfo: '' });
+    return json({ ok: true });
+  }
+
+  async function kepLogin(request) {
+    const { report } = await kepVerified(request, 'login');
+    if (!report.ok) throw new HttpError(401, `Входът с този сертификат не е възможен: ${report.errors.join(' ')}`, { report: publicReport(report) });
+    if (!report._identifier) throw new HttpError(401, 'В сертификата няма идентификатор на лицето (ЕГН/ЛНЧ).');
+    const [user] = await store.find('users', 'kepId', await kepIdOf(report._identifier));
+    if (!user || user.isActive !== 'Да') {
+      throw new HttpError(401, 'Този КЕП не е свързан с профил. Влезте с имейл, Google или Microsoft и го свържете от „Профил“ → „Вход с КЕП“.');
+    }
+    await store.update('users', user.id, { failedLogins: '0', lockedUntil: '', lastLoginAt: nowIso() });
+    return json({ ok: true }, 200, { 'set-cookie': await sessionCookie(user) });
+  }
+
+  // Let's Encrypt (HTTP-01, без състояние): отговорът е токенът и отпечатъкът на ACME акаунта.
+  function acmeChallenge(path) {
+    const token = path.split('/').pop();
+    if (!env.ACME_THUMBPRINT || !/^[\w-]{10,}$/.test(token)) return new Response('Not found', { status: 404 });
+    return new Response(`${token}.${env.ACME_THUMBPRINT}`, { headers: { 'content-type': 'text/plain' } });
+  }
+
   // Данни за фирма по ЕИК от Търговския регистър (АВ) и VIES. Само за влезли потребители, с кеш за ден,
   // за да не се натоварва регистърът при повторни справки.
   async function companyLookup(request, url) {
@@ -1200,6 +1328,7 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     return json(company);
   }
 
+  // Референтният курс на ЕЦБ: колко единици от валутата струва 1 EUR към дадена дата (последният публикуван до нея).
   async function ecbRate(request, url) {
     await orgContext(request);
     const currency = clean(url.searchParams.get('currency'), 3).toUpperCase();
@@ -2159,6 +2288,7 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     const method = request.method;
     let m;
 
+    if (method === 'GET' && path.startsWith('/.well-known/acme-challenge/')) return acmeChallenge(path);
     if (method === 'GET' && path === '/api/meta') return meta();
     // Оферта през линк: без вход, затова с ограничение на опитите.
     if (method === 'POST' && ['/api/public/offer', '/api/public/offer/decision'].includes(path)) await rateLimit(request, 'offer');
@@ -2191,6 +2321,13 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     if (method === 'GET' && path === '/api/data') return bootstrap(request);
     if (method === 'GET' && path === '/api/rates') return ecbRate(request, url);
     if (method === 'GET' && path === '/api/lookup/company') return companyLookup(request, url);
+    if (method === 'GET' && path === '/api/kep/config') return kepConfig();
+    if (method === 'POST' && path === '/api/kep/check') return kepCheck(request);
+    if (method === 'POST' && path === '/api/kep/prepare') return kepPrepare(request);
+    if (method === 'POST' && path === '/api/kep/sign') return kepCompletePdf(request);
+    if (method === 'POST' && path === '/api/auth/kep') return kepLogin(request);
+    if (method === 'POST' && path === '/api/me/kep') return kepLink(request);
+    if (method === 'DELETE' && path === '/api/me/kep') return kepUnlink(request);
     if (method === 'PUT' && (m = path.match(/^\/api\/tenders\/([\w-]{1,40})\/checklist$/))) return saveChecklist(request, m[1]);
     if (method === 'GET' && path === '/api/eop/notices') return eopNotices(request, url);
     if (method === 'POST' && (m = path.match(/^\/api\/eop\/notices\/(\d{1,12})\/follow$/))) return followNotice(request, m[1]);

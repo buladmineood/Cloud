@@ -4,13 +4,26 @@
 //  • по ЗСч — приемо-предавателен протокол, потвърждение на салдо, покана за плащане, касови ордери.
 // Документите по ЗОП са проекти: ако възложителят е дал образец, се ползва неговият. Подписват се с КЕП
 // и се подават само в ЦАИС ЕОП.
-import { addressLine, amountWords, field, formatDate, formDialog, h, money, round2, selectField, today, toast } from './core.js?v=c71a285954';
-import { buildLetter, saveFile } from './pdf.js?v=c71a285954';
+import { addressLine, amountWords, field, formatDate, formDialog, h, money, round2, selectField, today, toast } from './core.js?v=ca5c0d6cee';
+import { buildLetter, saveFile } from './pdf.js?v=ca5c0d6cee';
+import { signedName, signedToast, signPdf } from './kep.js?v=ca5c0d6cee';
 
 // Указанията къде и как се подават документите се показват в портала, а не в самите документи.
 export const ZOP_NOTE = 'Проект с данните на фирмата и поръчката. Ако възложителят е предоставил образец, използвайте неговия. Документите се подписват с КЕП и се подават само в ЦАИС ЕОП (app.eop.bg).';
 // Диалог за документ по ЗОП: указанието е най-отгоре в портала.
-const zopDialog = (opts) => formDialog({ ...opts, fields: [h('p', { class: 'notice small' }, ZOP_NOTE), ...[opts.fields].flat()] });
+// Всеки документ може да се подпише с КЕП (BISS) при тегленето: отметка най-долу в диалога.
+let signNext = false;
+export function signableDialog(opts) {
+  return formDialog({
+    ...opts,
+    fields: [...[opts.fields].flat(), h('div', { class: 'field full' }, h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'kepSign' }), h('span', {}, 'Подпишете с КЕП (B-Trust BISS) при тегленето')))],
+    onSubmit: async (values, form) => {
+      signNext = !!values.kepSign;
+      try { return await opts.onSubmit(values, form); } finally { signNext = false; }
+    },
+  });
+}
+const zopDialog = (opts) => signableDialog({ ...opts, fields: [h('p', { class: 'notice small' }, ZOP_NOTE), ...[opts.fields].flat()] });
 const safeName = (s) => String(s).replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
 
 export const textarea = (name, label, { value = '', rows = 4, hint, required } = {}) => h('div', { class: 'field full' },
@@ -28,10 +41,19 @@ export function required(values, names) {
 
 export async function download(spec, filename) {
   try {
-    saveFile(await buildLetter(spec), `${safeName(filename)}.pdf`);
+    const bytes = await buildLetter(spec);
+    if (signNext) {
+      signNext = false;
+      const signed = await signPdf(bytes, { reason: spec.title });
+      if (!signed) throw Object.assign(new Error('Подписването е отказано.'), { quiet: true });
+      saveFile(signed.bytes, signedName(`${safeName(filename)}.pdf`));
+      signedToast(signed.report);
+      return true;
+    }
+    saveFile(bytes, `${safeName(filename)}.pdf`);
     return true;
   } catch (err) {
-    toast(err.message, 'error');
+    if (!err.quiet) toast(err.message, 'error');
     throw err;
   }
 }
@@ -514,7 +536,7 @@ const sideOf = (doc, env) => doc.buyer || env.find('companies', doc.companyId) |
 export async function handoverProtocol(doc, env) {
   const seller = doc.seller || env.company;
   const buyer = sideOf(doc, env);
-  const result = await formDialog({
+  const result = await signableDialog({
     title: 'Приемо-предавателен протокол',
     wide: true,
     fields: [grid(
@@ -577,7 +599,7 @@ const itemsTable = (items, cur) => ({
 });
 
 export async function balanceConfirmation(company, env) {
-  const result = await formDialog({
+  const result = await signableDialog({
     title: `Потвърждение на салдо: ${company.name}`,
     fields: [grid(
       field({ name: 'asOf', label: 'Към дата', type: 'date', value: today() }),
@@ -622,7 +644,7 @@ export async function paymentReminder(company, env) {
   const accounts = env.company.bankAccounts || [];
   const overdue = openItems(company.id, today(), env).filter((x) => x.open > 0 && x.d.dueDate && x.d.dueDate < today());
   if (!overdue.length) { toast('Няма просрочени документи към този контрагент.', 'error'); return; }
-  const result = await formDialog({
+  const result = await signableDialog({
     title: `Покана за плащане: ${company.name}`,
     fields: [grid(
       field({ name: 'payBy', label: 'Срок за плащане', type: 'date', value: new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10) }),

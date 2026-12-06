@@ -151,7 +151,16 @@ store.createSite = async ({ sitePath }) => {
   if (!creating.has(sitePath) && (await memorySiteStatus(sitePath)) === 'missing') creating.set(sitePath, Date.now());
   return store.siteStatus(sitePath);
 };
-const app = createApp({ env, store });
+// DEV_KEP=1: демо доставчик и сертификати за подписа и входа с КЕП (виж dev/kep-fixture.mjs).
+let devFetch;
+if (process.env.DEV_KEP) {
+  const { kepFixture } = await import('./kep-fixture.mjs');
+  const fixture = await kepFixture(new URL('./.kep-user.json', import.meta.url));
+  env.BISS_SERVER_JSON = fixture.serverJson;
+  devFetch = fixture.fetchImpl;
+  console.log('  КЕП: демо доставчик и сертификат на „Демо Администратор“ (dev/.kep-user.json)');
+}
+const app = createApp({ env, store, ...(devFetch && { fetchImpl: devFetch }) });
 
 // DEV_EOP=1: истинските обявления от ЦАИС ЕОП (data.egov.bg) за последните 45 дни; без него списъкът е празен.
 if (process.env.DEV_EOP) {

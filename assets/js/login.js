@@ -1,6 +1,6 @@
-import { api, h, showError, showFieldErrors } from './core.js?v=94e6fe6ff2';
+import { api, h, showError, showFieldErrors } from './core.js?v=c79b4cb581';
 
-import { loginWithKep } from './kep.js?v=94e6fe6ff2';
+import { loginWithKep } from './kep.js?v=c79b4cb581';
 
 const form = document.getElementById('login-form');
 const alert = document.getElementById('form-alert');

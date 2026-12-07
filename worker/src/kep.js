@@ -149,10 +149,15 @@ export async function loadTrustedList(fetchImpl, { nowMs = Date.now(), cache = t
 export const resetTrustedListCache = () => { tslMemo = null; };
 
 // Идентификаторите на ключовете на доверените органи — за филтъра „akis“ при избора на сертификат в BISS.
+// Спецификацията на BISS казва base64, но BISS 3.46 сравнява с hex с малки букви (проверено с карта на
+// B-Trust: с base64 връща „Не са намерени сертификати“, reasonCode 500). Затова се пращат и двата вида.
 export function trustedAkis(list) {
   const out = new Set();
   for (const tsp of list.tsps) for (const svc of tsp.services) for (const c of svc.certs) {
-    try { const ski = keyId(parseCert(c), OID.ski); if (ski) out.add(ski); } catch { /* повреден запис в списъка */ }
+    try {
+      const ski = keyId(parseCert(c), OID.ski);
+      if (ski) out.add(hex(fromB64(ski))).add(ski);
+    } catch { /* повреден запис в списъка */ }
   }
   return [...out];
 }

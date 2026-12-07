@@ -87,7 +87,10 @@ test('настройки за BISS и подпис на заявката със 
   const cfg = (await call('GET', '/api/kep/config')).data;
   assert.equal(cfg.enabled, true);
   assert.deepEqual(cfg.ports, [53952, 53953, 53954, 53955]);
-  assert.equal(cfg.akis.length, 1, 'идентификаторът на ключа на доверения орган');
+  // Идентификаторът на ключа на доверения орган: hex (както сравнява BISS 3.46) и base64 (по спецификацията).
+  assert.equal(cfg.akis.length, 2, 'идентификаторът на ключа на доверения орган');
+  assert.match(cfg.akis[0], /^[0-9a-f]{40}$/);
+  assert.deepEqual(fromB64(cfg.akis[1]), Uint8Array.from(cfg.akis[0].match(/../g), (x) => parseInt(x, 16)));
   const prep = (await call('POST', '/api/kep/prepare', { body: { purpose: 'login' } })).data;
   assert.deepEqual(prep.signedContentsCert, [SERVER.chain[0]]);
   // BISS проверява signedContents със сървърния сертификат: SHA256withRSA върху SHA-256 хеша на данните.

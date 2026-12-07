@@ -2,8 +2,8 @@
 // BISS показва избора на сертификат и пита за ПИН; сървърът подписва заявките към BISS със сертификата
 // на услугата, проверява веригата до доставчик от националния списък, срока и отменянето (OCSP) и
 // сглобява CMS подписа. PDF-ът се подписва тук (PAdES, ETSI.CAdES.detached) и не се пази никъде.
-import { api, h, toast } from './core.js?v=94e6fe6ff2';
-import { pdfLibs } from './pdf.js?v=94e6fe6ff2';
+import { api, h, toast } from './core.js?v=c79b4cb581';
+import { pdfLibs } from './pdf.js?v=c79b4cb581';
 
 const SIG_BYTES = 16384; // място за CMS подписа в PDF (веригата + подписа)
 const PLACEHOLDER = 9999999999;
@@ -55,7 +55,18 @@ async function bissCall(port, path, body) {
     throw new Error('Връзката с BISS прекъсна. Проверете дали BISS работи.');
   }
   const data = await res.json().catch(() => ({}));
-  if (data.status !== 'ok') throw new Error(REASONS[data.reasonCode] || `BISS: ${data.reasonCode || res.status} ${data.reasonText || ''}`.trim());
+  if (data.status !== 'ok') {
+    // Точният отговор на BISS (код, стъпка и текст) се показва винаги: без него грешки като 500 не могат да се разберат.
+    const code = data.reasonCode || res.status;
+    const detail = `[BISS ${path} ${code}${data.reasonText ? `: ${data.reasonText}` : ''}]`;
+    console.warn('BISS', path, res.status, data);
+    // BISS връща 500 и когато просто няма подходящ сертификат (няма четец, няма карта или сертификатът не е
+    // от доверен доставчик) — това не е повреда на BISS.
+    if (/не са намерени сертификати|no-certs-found/i.test(data.reasonText || '')) {
+      throw new Error(`BISS не намери подходящ сертификат. Проверете, че четецът и картата са включени (ако четецът е включен току-що, изчакайте няколко секунди) и че сертификатът е квалифициран, от доставчик от националния списък. ${detail}`);
+    }
+    throw new Error(REASONS[code] ? `${REASONS[code]} ${detail}` : detail);
+  }
   return data;
 }
 

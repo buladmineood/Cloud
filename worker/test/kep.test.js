@@ -212,3 +212,24 @@ test('КРС не отговаря: ползва се копието на спи
   resetTrustedListCache();
   await assert.rejects(loadTrustedList(down, { cache: null }), /не е наличен/);
 });
+
+// Органите на B-Trust са с RSA ключове с необичаен публичен експонент (38825, 52221). WebCrypto в
+// Cloudflare Workers ги отказва, затова RSA подписите се проверяват без него (rsaPkcs1Verify).
+test('верига на B-Trust: RSA ключ с публичен експонент, различен от 65537', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { rsaPkcs1Verify, parseCert, validateChain } = await import('../src/kep.js');
+  const bt = JSON.parse(readFileSync(new URL('./fixtures/btrust-qualified.json', import.meta.url), 'utf8'));
+  const op = parseCert(bt.operational);
+  const root = parseCert(bt.root);
+  assert.notEqual(new Uint8Array(root.subjectPublicKeyInfo.parsedKey.publicExponent.valueBlock.valueHexView).join(), '1,0,1');
+  const sig = new Uint8Array(op.signatureValue.valueBlock.valueHexView);
+  assert.equal(await rsaPkcs1Verify(root, 'SHA-256', op.tbsView, sig), true);
+  const bad = sig.slice();
+  bad[bad.length - 1] ^= 1;
+  assert.equal(await rsaPkcs1Verify(root, 'SHA-256', op.tbsView, bad), false);
+  assert.equal(await rsaPkcs1Verify(op, 'SHA-256', op.tbsView, sig), false, 'друг ключ');
+
+  const list = { tsps: [{ name: 'БОРИКА АД', services: [{ name: 'B-Trust Root Qualified CA', status: 'granted', certs: [bt.root] }] }] };
+  const report = await validateChain([bt.operational], { trustedList: list, ocsp: false, now: new Date('2026-12-07') });
+  assert.equal(report.provider?.name, 'БОРИКА АД', 'веригата стига до органа от списъка');
+});

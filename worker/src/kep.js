@@ -164,13 +164,51 @@ export function trustedAkis(list) {
 
 // --- Проверка на веригата ---
 
+// RSA PKCS#1 v1.5 проверка без WebCrypto. WebCrypto в Cloudflare Workers приема само публичен експонент
+// 3 или 65537, а органите на B-Trust са с други (напр. 38825, 52221): „Imported RSA key has invalid
+// publicExponent“. Проверката е само с публичния ключ, затова няма нужда от постоянно време.
+const DIGEST_INFO = {
+  'SHA-1': '3021300906052b0e03021a05000414',
+  'SHA-256': '3031300d060960864801650304020105000420',
+  'SHA-384': '3041300d060960864801650304020205000430',
+  'SHA-512': '3051300d060960864801650304020305000440',
+};
+const RSA_SIG_HASH = { '1.2.840.113549.1.1.5': 'SHA-1', '1.2.840.113549.1.1.11': 'SHA-256', '1.2.840.113549.1.1.12': 'SHA-384', '1.2.840.113549.1.1.13': 'SHA-512' };
+const bigOf = (bytes) => BigInt(`0x${hex(bytes) || '0'}`);
+function modPow(base, exp, mod) {
+  let r = 1n;
+  let b = base % mod;
+  for (let e = exp; e > 0n; e >>= 1n) {
+    if (e & 1n) r = (r * b) % mod;
+    b = (b * b) % mod;
+  }
+  return r;
+}
+const isRsaKey = (cert) => cert.subjectPublicKeyInfo.algorithm.algorithmId === OID.rsa;
+export async function rsaPkcs1Verify(cert, hashName, data, signature) {
+  const key = cert.subjectPublicKeyInfo.parsedKey;
+  const n = bigOf(key.modulus.valueBlock.valueHexView);
+  const e = bigOf(key.publicExponent.valueBlock.valueHexView);
+  const k = (n.toString(16).length + 1) >> 1;
+  const s = bigOf(signature);
+  if (!DIGEST_INFO[hashName] || signature.length > k || s >= n) return false;
+  const t = DIGEST_INFO[hashName] + hex(await crypto.subtle.digest(hashName, data));
+  const padLen = k - 3 - t.length / 2;
+  if (padLen < 8) return false;
+  return modPow(s, e, n).toString(16).padStart(k * 2, '0') === `0001${'ff'.repeat(padLen)}00${t}`;
+}
+
 const sameName = (a, b) => a.isEqual(b);
 async function issuedBy(child, parent) {
   if (!sameName(child.issuer, parent.subject)) return false;
   const aki = keyId(child, OID.aki);
   const ski = keyId(parent, OID.ski);
   if (aki && ski && aki !== ski) return false;
-  try { return await child.verify(parent); } catch { return false; }
+  try {
+    const hashName = RSA_SIG_HASH[child.signatureAlgorithm.algorithmId];
+    if (hashName && isRsaKey(parent)) return await rsaPkcs1Verify(parent, hashName, child.tbsView, child.signatureValue.valueBlock.valueHexView);
+    return await child.verify(parent);
+  } catch { return false; }
 }
 
 async function checkOcsp(fetchImpl, cert, issuer, url) {
@@ -321,6 +359,7 @@ function keyAlgorithm(cert) {
 export async function verifyBissSignature(certB64, contentBytes, signatureB64) {
   const cert = parseCert(certB64);
   const alg = keyAlgorithm(cert);
+  if (alg.kind === 'rsa') return rsaPkcs1Verify(cert, 'SHA-256', contentBytes, fromB64(signatureB64));
   const key = await crypto.subtle.importKey('spki', cert.subjectPublicKeyInfo.toSchema().toBER(), alg.import, false, ['verify']);
   let sig = fromB64(signatureB64);
   if (alg.kind === 'ec' && sig[0] === 0x30) sig = ecdsaDerToRaw(sig, alg.size);

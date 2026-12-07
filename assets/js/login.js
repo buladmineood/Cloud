@@ -1,6 +1,6 @@
-import { api, h, showError, showFieldErrors } from './core.js?v=c79b4cb581';
+import { api, h, showError, showFieldErrors } from './core.js?v=785c294c84';
 
-import { loginWithKep } from './kep.js?v=c79b4cb581';
+import { loginWithKep } from './kep.js?v=785c294c84';
 
 const form = document.getElementById('login-form');
 const alert = document.getElementById('form-alert');
@@ -47,8 +47,8 @@ kepButton.addEventListener('click', async () => {
   box.hidden = true;
   kepButton.disabled = true;
   try {
-    await loginWithKep();
-    location.replace('/app.html');
+    if (await loginWithKep()) location.replace('/app.html');
+    else kepButton.disabled = false;
   } catch (err) {
     box.textContent = err.message;
     box.hidden = false;

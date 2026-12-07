@@ -282,3 +282,5 @@ a.chip { text-decoration: none; }
 .kep-report__verdict.is-bad { background: rgb(178 34 34 / .12); color: #b22222; }
 .kep-chain { margin: 0; padding-left: 18px; }
 .kep-chain li { margin: 2px 0; }
+/* КЕП: избор на профил при вход */
+.kep-profile { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; height: auto; padding: 10px 14px; text-align: left; }

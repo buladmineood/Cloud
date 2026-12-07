@@ -137,12 +137,25 @@ test('вход с КЕП: първо свързване от профила, п�
   const [u] = await store.find('users', 'id', 'user@x.bg');
   assert.ok(u.kepId && !u.kepId.includes('8001010000'), 'пази се само HMAC');
   assert.equal((await call('GET', '/api/me', { as: 'user@x.bg' })).data.security.kep.identifier, 'PNOBG-80******00');
-  const again = await call('POST', '/api/me/kep', { as: 'admin@x.bg', body: await signed(call, 'link', { as: 'admin@x.bg' }) });
-  assert.equal(again.status, 409, 'един КЕП — един профил');
-
   const login = await call('POST', '/api/auth/kep', { body: await signed(call, 'login') });
   assert.equal(login.status, 200);
   assert.match(login.headers.get('set-cookie'), /__Host-bc_session=/);
+
+  // Същият КЕП и във втори профил: при вход лицето избира профила, без да подписва отново.
+  const again = await call('POST', '/api/me/kep', { as: 'admin@x.bg', body: await signed(call, 'link', { as: 'admin@x.bg' }) });
+  assert.equal(again.status, 200, 'един КЕП може да е в няколко профила');
+  const choice = await call('POST', '/api/auth/kep', { body: await signed(call, 'login') });
+  assert.equal(choice.status, 200);
+  assert.equal(choice.headers.get('set-cookie'), null, 'без сесия преди избора');
+  assert.deepEqual(choice.data.choose.map((c) => c.email).sort(), ['admin@x.bg', 'user@x.bg']);
+  assert.equal((await call('POST', '/api/auth/kep/choose', { body: { token: choice.data.token, userId: 'other@x.bg' } })).status, 403, 'само свързаните профили');
+  assert.equal((await call('POST', '/api/auth/kep/choose', { body: { token: 'подправен', userId: 'admin@x.bg' } })).status, 400);
+  const chosen = await call('POST', '/api/auth/kep/choose', { body: { token: choice.data.token, userId: 'admin@x.bg' } });
+  assert.equal(chosen.status, 200);
+  assert.match(chosen.headers.get('set-cookie'), /__Host-bc_session=/);
+  assert.equal((await call('DELETE', '/api/me/kep', { as: 'admin@x.bg' })).status, 200);
+  const stale = await call('POST', '/api/auth/kep/choose', { body: { token: choice.data.token, userId: 'admin@x.bg' } });
+  assert.equal(stale.status, 401, 'след развързване изборът не важи');
 
   const forged = await signed(call, 'login', { key: keys.other.privateKey });
   assert.equal((await call('POST', '/api/auth/kep', { body: forged })).status, 422, 'подпис с друг ключ');

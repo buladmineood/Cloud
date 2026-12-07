@@ -1272,9 +1272,8 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     if (token.u !== user.id) throw new HttpError(403, 'Заявката е на друг потребител.');
     if (!report.ok) throw new HttpError(422, `Сертификатът не може да се ползва за вход: ${report.errors.join(' ')}`, { report: publicReport(report) });
     if (!report._identifier) throw new HttpError(422, 'В сертификата няма идентификатор на лицето (ЕГН/ЛНЧ), по който да се влиза.');
+    // Един КЕП може да е свързан с няколко профила (напр. личен и служебен); при вход лицето избира.
     const kepId = await kepIdOf(report._identifier);
-    const taken = (await store.find('users', 'kepId', kepId)).find((u) => u.id !== user.id);
-    if (taken) throw new HttpError(409, 'Този КЕП вече е свързан с друг профил.');
     const kepInfo = JSON.stringify({ name: report.signer.name, identifier: report.signer.identifier, provider: report.provider?.name || '', notAfter: report.signer.notAfter, linkedAt: nowIso() });
     await store.update('users', user.id, { kepId, kepInfo });
     return json({ ok: true, kep: JSON.parse(kepInfo), report: publicReport(report) });
@@ -1290,10 +1289,31 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     const { report } = await kepVerified(request, 'login');
     if (!report.ok) throw new HttpError(401, `Входът с този сертификат не е възможен: ${report.errors.join(' ')}`, { report: publicReport(report) });
     if (!report._identifier) throw new HttpError(401, 'В сертификата няма идентификатор на лицето (ЕГН/ЛНЧ).');
-    const [user] = await store.find('users', 'kepId', await kepIdOf(report._identifier));
-    if (!user || user.isActive !== 'Да') {
+    const kepId = await kepIdOf(report._identifier);
+    const users = (await store.find('users', 'kepId', kepId)).filter((u) => u.isActive === 'Да');
+    if (!users.length) {
       throw new HttpError(401, 'Този КЕП не е свързан с профил. Влезте с имейл, Google или Microsoft и го свържете от „Профил“ → „Вход с КЕП“.');
     }
+    if (users.length === 1) return kepSession(users[0]);
+    // Свързан с няколко профила: лицето избира в кой да влезе. Изборът е с краткотраен токен,
+    // за да не се подписва втори път с картата.
+    users.sort((a, b) => String(a.fullName || a.id).localeCompare(String(b.fullName || b.id), 'bg'));
+    const token = await signToken({ k: 'kep-choose', kid: kepId, ids: users.map((u) => u.id) }, env.SESSION_SECRET, 300);
+    return json({ choose: users.map((u) => ({ id: u.id, name: u.fullName || u.id, email: u.id, jobTitle: u.jobTitle || '' })), token });
+  }
+
+  async function kepChoose(request) {
+    const body = await readBody(request);
+    const token = await verifyToken(body.token, env.SESSION_SECRET, now().getTime());
+    if (!token || token.k !== 'kep-choose') throw new HttpError(400, 'Изборът на профил е изтекъл. Влезте с КЕП отново.');
+    const id = clean(body.userId, 200);
+    if (!token.ids.includes(id)) throw new HttpError(403, 'Този профил не е свързан с КЕП-а.');
+    const [user] = await store.find('users', 'id', id);
+    if (!user || user.isActive !== 'Да' || user.kepId !== token.kid) throw new HttpError(401, 'Профилът вече не е свързан с този КЕП.');
+    return kepSession(user);
+  }
+
+  async function kepSession(user) {
     await store.update('users', user.id, { failedLogins: '0', lockedUntil: '', lastLoginAt: nowIso() });
     return json({ ok: true }, 200, { 'set-cookie': await sessionCookie(user) });
   }
@@ -2326,6 +2346,7 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     if (method === 'POST' && path === '/api/kep/prepare') return kepPrepare(request);
     if (method === 'POST' && path === '/api/kep/sign') return kepCompletePdf(request);
     if (method === 'POST' && path === '/api/auth/kep') return kepLogin(request);
+    if (method === 'POST' && path === '/api/auth/kep/choose') return kepChoose(request);
     if (method === 'POST' && path === '/api/me/kep') return kepLink(request);
     if (method === 'DELETE' && path === '/api/me/kep') return kepUnlink(request);
     if (method === 'PUT' && (m = path.match(/^\/api\/tenders\/([\w-]{1,40})\/checklist$/))) return saveChecklist(request, m[1]);

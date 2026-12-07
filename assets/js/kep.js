@@ -2,8 +2,8 @@
 // BISS показва избора на сертификат и пита за ПИН; сървърът подписва заявките към BISS със сертификата
 // на услугата, проверява веригата до доставчик от националния списък, срока и отменянето (OCSP) и
 // сглобява CMS подписа. PDF-ът се подписва тук (PAdES, ETSI.CAdES.detached) и не се пази никъде.
-import { api, h, toast } from './core.js?v=c79b4cb581';
-import { pdfLibs } from './pdf.js?v=c79b4cb581';
+import { api, h, toast } from './core.js?v=785c294c84';
+import { pdfLibs } from './pdf.js?v=785c294c84';
 
 const SIG_BYTES = 16384; // място за CMS подписа в PDF (веригата + подписа)
 const PLACEHOLDER = 9999999999;
@@ -136,19 +136,53 @@ function reportDialog(report, { confirmLabel } = {}) {
 // --- PDF: място за подписа и вграждане (PAdES) ---
 
 const latin1 = (bytes) => new TextDecoder('latin1').decode(bytes);
-async function withPlaceholder(pdfBytes, { reason, signer }) {
-  const { PDFLib } = await pdfLibs();
+const pad2 = (n) => String(n).padStart(2, '0');
+const stampTime = (d) => `${pad2(d.getDate())}.${pad2(d.getMonth() + 1)}.${d.getFullYear()} г., ${pad2(d.getHours())}:${pad2(d.getMinutes())} ч.`;
+
+// Видим знак за подписа: рамка долу вдясно на последната страница, под колонтитула (там документите на
+// системата са празни). Знакът е част от подписаното съдържание; полето за подпис е върху него, така че
+// щракване в Adobe Reader показва данните и проверката на подписа.
+function drawStamp(PDFLib, page, { font, fontBold, report, at }) {
+  const { rgb } = PDFLib;
+  const navy = rgb(16 / 255, 41 / 255, 76 / 255);
+  const ink2 = rgb(74 / 255, 90 / 255, 115 / 255);
+  const who = [report.signer.name, report.signer.organization].filter(Boolean).join(', ');
+  const lines = [
+    [report.qualified ? 'Подписан с квалифициран електронен подпис (КЕП)' : 'Подписан с електронен подпис', fontBold, navy],
+    [[who, stampTime(at), report.provider?.name].filter(Boolean).join(' · '), font, ink2],
+  ];
+  const padX = 6;
+  const maxW = page.getWidth() - 80;
+  let size = 7;
+  const textW = () => Math.max(...lines.map(([t, f]) => f.widthOfTextAtSize(t, size)));
+  while (size > 5 && textW() + 2 * padX > maxW) size -= 0.5;
+  const w = Math.min(textW() + 2 * padX, maxW);
+  const h = size * 2 + 9;
+  const x = page.getWidth() - 40 - w;
+  const y = 5;
+  page.drawRectangle({ x, y, width: w, height: h, color: rgb(243 / 255, 239 / 255, 230 / 255), borderColor: navy, borderWidth: 0.6 });
+  lines.forEach(([t, f, color], i) => page.drawText(t, { x: x + padX, y: y + h - 4 - size - i * (size + 2), size, font: f, color }));
+  return [x, y, x + w, y + h];
+}
+
+async function withPlaceholder(pdfBytes, { reason, report }) {
+  const { PDFLib, fontkit, regular, bold } = await pdfLibs();
   const { PDFDocument, PDFName, PDFHexString, PDFString } = PDFLib;
   const doc = await PDFDocument.load(pdfBytes);
+  doc.registerFontkit(fontkit);
+  const at = new Date();
+  const page = doc.getPages().at(-1);
+  const rect = drawStamp(PDFLib, page, { font: await doc.embedFont(regular, { subset: true }), fontBold: await doc.embedFont(bold, { subset: true }), report, at });
   const ctx = doc.context;
   const sig = ctx.register(ctx.obj({
     Type: 'Sig', Filter: 'Adobe.PPKLite', SubFilter: 'ETSI.CAdES.detached',
     ByteRange: [0, PLACEHOLDER, PLACEHOLDER, PLACEHOLDER],
     Contents: PDFHexString.of('0'.repeat(SIG_BYTES * 2)),
-    Reason: PDFHexString.fromText(reason), Name: PDFHexString.fromText(signer || ''), M: PDFString.fromDate(new Date()),
+    Reason: PDFHexString.fromText(reason), Name: PDFHexString.fromText(report.signer.name || ''), M: PDFString.fromDate(at),
   }));
-  const page = doc.getPages()[0];
-  const widget = ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Widget', FT: 'Sig', Rect: [0, 0, 0, 0], V: sig, T: PDFHexString.fromText('КЕП'), F: 132, P: page.ref }));
+  // Празен вид на полето: знакът вече е нарисуван на страницата, а програмите за PDF да не рисуват свой.
+  const ap = ctx.register(ctx.formXObject([], { BBox: [0, 0, rect[2] - rect[0], rect[3] - rect[1]], Resources: {} }));
+  const widget = ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Widget', FT: 'Sig', Rect: rect, V: sig, T: PDFHexString.fromText('КЕП'), F: 132, P: page.ref, AP: { N: ap } }));
   const annots = page.node.lookup(PDFName.of('Annots'));
   if (annots) annots.push(widget); else page.node.set(PDFName.of('Annots'), ctx.obj([widget]));
   doc.catalog.set(PDFName.of('AcroForm'), ctx.obj({ SigFlags: 3, Fields: [widget] }));
@@ -176,7 +210,7 @@ export async function signPdf(pdfBytes, { reason = 'Подписан с КЕП' 
   const { biss, chain } = await chooseCertificate();
   const report = await api('/kep/check', { method: 'POST', body: { chain } });
   if (!(await reportDialog(report, { confirmLabel: 'Подпишете' }))) return null;
-  const prepared = await withPlaceholder(pdfBytes, { reason, signer: report.signer.name });
+  const prepared = await withPlaceholder(pdfBytes, { reason, report });
   const prep = await api('/kep/prepare', { method: 'POST', body: { purpose: 'pdf', digest: b64(prepared.digest), chain } });
   const signature = await bissSign(biss, chain, prep);
   const done = await api('/kep/sign', { method: 'POST', body: { token: prep.token, contents: prep.contents, signature, chain } });
@@ -199,9 +233,33 @@ async function signChallenge(purpose) {
   return { token: prep.token, contents: prep.contents, signature, chain };
 }
 
+// Избор на профил, когато КЕП-ът е свързан с няколко. Връща id на профила или null при отказ.
+function chooseProfile(profiles) {
+  return new Promise((resolve) => {
+    const dialog = h('dialog', { class: 'dialog', 'aria-labelledby': 'kep-choose-title' },
+      h('div', { class: 'form' },
+        h('h2', { id: 'kep-choose-title' }, 'В кой профил да влезете?'),
+        h('p', { class: 'small muted' }, 'Този КЕП е свързан с няколко профила.'),
+        h('div', { class: 'stack-tight' }, profiles.map((p) => h('button', { class: 'btn btn--ghost kep-profile', type: 'button', onclick: () => close(p.id) },
+          h('strong', {}, p.name), h('span', { class: 'small muted' }, [p.email !== p.name && p.email, p.jobTitle].filter(Boolean).join(' · '))))),
+        h('div', { class: 'row dialog__actions' },
+          h('button', { class: 'btn btn--ghost', type: 'button', onclick: () => close(null) }, 'Отказ'))));
+    const close = (v) => { dialog.close(); dialog.remove(); resolve(v); };
+    dialog.addEventListener('cancel', (e) => { e.preventDefault(); close(null); });
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+}
+
+/** Вход с КЕП. Връща true при успешен вход, false ако лицето се откаже от избора на профил. */
 export async function loginWithKep() {
   const body = await signChallenge('login');
-  await api('/auth/kep', { method: 'POST', body });
+  const res = await api('/auth/kep', { method: 'POST', body });
+  if (!res.choose) return true;
+  const userId = await chooseProfile(res.choose);
+  if (!userId) return false;
+  await api('/auth/kep/choose', { method: 'POST', body: { token: res.token, userId } });
+  return true;
 }
 
 export async function linkKep() {

@@ -242,3 +242,36 @@ test('данните на всяка фирма са в отделен сайт 
   assert.equal((await call('GET', '/api/data/companies/CO-B', { as: 'admin@x.bg' })).status, 404);
   assert.equal(store.tables.companies.length, 0);
 });
+
+test('имейл за отговор: посочен от потребителя; имейлите на БУЛАДМИН само за разрешени партньори', async () => {
+  const run = async (orgExtra) => setup({ orgs: [{ id: 'ORG-A', ...COMPANY, email: 'office@nasha.bg', planId: 'pro', orgStatus: 'Активна', ...orgExtra }] },
+    { mail: true, env: { RESERVED_REPLY_TO: 'call@bulmail.eu' } });
+  const { store, call } = await run({});
+  const draft = await call('POST', '/api/documents', { as: 'admin@x.bg', body: { docType: 'Оферта', companyId: 'CO-1', lines: LINES } });
+  const id = draft.data.id;
+  await call('POST', `/api/documents/${id}/issue`, { as: 'admin@x.bg' });
+  const send = (replyTo) => call('POST', `/api/documents/${id}/send`, { as: 'admin@x.bg', body: { to: 'k@firma.bg', replyTo, pdf: pdfBase64 } });
+  assert.equal((await send('Ivan@Nasha.bg')).status, 200);
+  assert.equal(store.sentMail.at(-1).replyTo, 'ivan@nasha.bg');
+  assert.match(store.sentMail.at(-1).html, /ivan@nasha\.bg/);
+  assert.equal((await send('не-е-имейл')).data.error.fields.replyTo, 'Невалиден имейл.');
+  const reserved = await send('CALL@bulmail.eu');
+  assert.equal(reserved.status, 422);
+  assert.match(reserved.data.error.fields.replyTo, /само от БУЛАДМИН/);
+  const settings = await call('PUT', '/api/org/settings', { as: 'admin@x.bg', body: { ...COMPANY, email: 'call@bulmail.eu' } });
+  assert.equal(settings.status, 422);
+  assert.ok(settings.data.error.fields.email, 'не и като имейл на фирмата');
+
+  const partner = await run({ mailPartner: 'Да' });
+  const d2 = await partner.call('POST', '/api/documents', { as: 'admin@x.bg', body: { docType: 'Оферта', companyId: 'CO-1', lines: LINES } });
+  await partner.call('POST', `/api/documents/${d2.data.id}/issue`, { as: 'admin@x.bg' });
+  const ok = await partner.call('POST', `/api/documents/${d2.data.id}/send`, { as: 'admin@x.bg', body: { to: 'k@firma.bg', replyTo: 'call@bulmail.eu', pdf: pdfBase64 } });
+  assert.equal(ok.status, 200);
+  assert.equal(partner.store.sentMail.at(-1).replyTo, 'call@bulmail.eu');
+
+  // Флагът „Партньор“ се слага само от БУЛАДМИН.
+  assert.equal((await call('PATCH', '/api/platform/orgs/ORG-A', { as: 'admin@x.bg', body: { mailPartner: 'Да' } })).status, 403);
+  assert.equal((await call('PATCH', '/api/platform/orgs/ORG-A', { as: 'staff@buladmin.eu', body: { mailPartner: 'Да' } })).status, 200);
+  assert.equal((await store.find('orgs', 'id', 'ORG-A'))[0].mailPartner, 'Да');
+  assert.equal((await send('call@bulmail.eu')).status, 200);
+});

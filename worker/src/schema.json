@@ -33,6 +33,7 @@
       { "name": "logoItemId", "label": "Лого в SharePoint", "kind": "text" },
       { "name": "logoType", "label": "Вид на логото", "kind": "text" },
       { "name": "adminNotes", "label": "Бележки на БУЛАДМИН", "kind": "multiline" },
+      { "name": "mailPartner", "label": "Партньор: имейлите на БУЛАДМИН за отговор", "kind": "choice", "choices": ["Не", "Да"] },
       { "name": "createdBy", "label": "Регистрирал", "kind": "text" },
       { "name": "createdAt", "label": "Регистрирана", "kind": "date" },
       { "name": "updatedAt", "label": "Обновена", "kind": "date" }

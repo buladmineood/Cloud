@@ -1,13 +1,13 @@
 import {
   addressLine, api, confirmDialog, downloadCsv, emptyState, fatal, field, formatDate, formatTime, formDialog, formValues, h, icon, linkBox,
   money, mountShell, norm, num, pageHead, parseNum, pill, round2, selectField, setOrg, showError, showFieldErrors, timeAgo, toast, today,
-} from './core.js?v=45c445e7c6';
-import { buildPdf, saveFile } from './pdf.js?v=45c445e7c6';
-import { FORM_GROUPS } from './forms.js?v=45c445e7c6';
-import { eikLookup } from './lookup.js?v=45c445e7c6';
-import { linkKep, reportView, signedName, signedToast, signPdf } from './kep.js?v=45c445e7c6';
-import { balanceConfirmation, cashOrder, handoverProtocol, paymentReminder, ZOP_DOCS, ZOP_NOTE, zopDocument } from './letters.js?v=45c445e7c6';
-import { DEFAULT_COUNTRY, placeAutocomplete } from './places.js?v=45c445e7c6';
+} from './core.js?v=11a55ef1d2';
+import { buildPdf, saveFile } from './pdf.js?v=11a55ef1d2';
+import { FORM_GROUPS } from './forms.js?v=11a55ef1d2';
+import { eikLookup } from './lookup.js?v=11a55ef1d2';
+import { linkKep, reportView, signedName, signedToast, signPdf } from './kep.js?v=11a55ef1d2';
+import { balanceConfirmation, cashOrder, handoverProtocol, paymentReminder, ZOP_DOCS, ZOP_NOTE, zopDocument } from './letters.js?v=11a55ef1d2';
+import { DEFAULT_COUNTRY, placeAutocomplete } from './places.js?v=11a55ef1d2';
 
 let shell;
 let main;
@@ -1261,7 +1261,8 @@ const toBase64 = (bytes) => {
   return btoa(binary);
 };
 
-// Изпраща документа като PDF на контрагента. Отговорът му отива на имейла на фирмата.
+// Изпраща документа като PDF на контрагента. Отговорът му отива на посочения имейл (запомня се за фирмата).
+const REPLY_KEY = () => `buladmin.replyTo.${orgId}`;
 async function sendDialog(doc) {
   if (!meta.mailEnabled) { toast('Имейлите са изключени в системата.', 'error'); return; }
   const company = find('companies', doc.companyId) || {};
@@ -1275,6 +1276,11 @@ async function sendDialog(doc) {
       field({ name: 'to', label: 'До', type: 'text', value: suggested, required: true, placeholder: 'имейл, няколко — със запетая', maxlength: 500 }),
       contactEmails.length > 0 && h('p', { class: 'small muted' }, `Лица за контакт: ${[company.email, ...contactEmails].filter(Boolean).join(', ')}`),
       field({ name: 'cc', label: 'Копие до', hint: 'по желание', maxlength: 500 }),
+      field({
+        name: 'replyTo', label: 'Отговор до', type: 'email', maxlength: 200, required: true,
+        value: localStorage.getItem(REPLY_KEY()) || data.company.email || me.user.email,
+        hint: 'Вашият имейл, на който клиентът да отговори',
+      }),
       field({ name: 'subject', label: 'Тема', value: `${doc.docType} № ${doc.number} от ${data.org.name}`, maxlength: 200 }),
       h('div', { class: 'field' }, h('label', { for: 'f-message' }, 'Съобщение'),
         h('textarea', { id: 'f-message', name: 'message', rows: 5, maxlength: 4000 },
@@ -1283,7 +1289,6 @@ async function sendDialog(doc) {
         isOffer && doc.docStatus === 'Издаден' && !(doc.dueDate && doc.dueDate < today()) ? 'Клиентът ще получи и линк, през който да приеме или откаже офертата. ' : '',
         isOffer && doc.dueDate && doc.dueDate < today() ? `Внимание: офертата е валидна до ${formatDate(doc.dueDate)} и клиентът вече не може да я приеме през линка. ` : '',
         doc.signedAt ? 'Прикача се подписаният с КЕП PDF. ' : '',
-        `Отговорите на клиента отиват до ${data.company.email || me.user.email}. `,
         data.plan.maxEmails !== '' ? `Изпратени този месец: ${limitText('maxEmails')}.` : '',
       ].join('')),
     ].filter(Boolean),
@@ -1291,7 +1296,9 @@ async function sendDialog(doc) {
     onSubmit: async (body) => {
       // Подписаният с КЕП PDF е на сървъра и се прикача оттам.
       const pdf = doc.signedAt ? '' : toBase64(await makePdf(doc));
-      return api(`/documents/${doc.id}/send`, { method: 'POST', body: { ...body, pdf } });
+      const sent = await api(`/documents/${doc.id}/send`, { method: 'POST', body: { ...body, pdf } });
+      localStorage.setItem(REPLY_KEY(), body.replyTo.trim());
+      return sent;
     },
   });
   if (result) {
@@ -1979,6 +1986,7 @@ async function viewPlatformOrg(id) {
       field({ name: 'planUntil', label: 'Платен до', type: 'date', value: o.planUntil, hint: 'празно = без край' }),
       selectField({ name: 'status', label: 'Статус', options: ['Активна', 'Чака плащане', 'Спряна'], value: o.status }),
       selectField({ name: 'paidOnly', label: 'Само с платен план', options: [['Не', 'Не (може да е безплатна)'], ['Да', 'Да (не е първата фирма в профил)']], value: o.paidOnly ? 'Да' : 'Не' }),
+      selectField({ name: 'mailPartner', label: 'Партньор (може да посочва call@bulmail.eu за отговор)', options: [['Не', 'Не'], ['Да', 'Да']], value: o.mailPartner ? 'Да' : 'Не' }),
       h('div', { class: 'field full' }, h('label', { for: 'f-adminNotes' }, 'Бележки на БУЛАДМИН', h('span', { class: 'field__hint' }, ' (виждат ги само администраторите на БУЛАДМИН)')),
         h('textarea', { id: 'f-adminNotes', name: 'adminNotes', rows: 3, maxlength: 8000 }, o.adminNotes))),
     h('p', { class: 'small muted' }, 'Спряната или неплатена организация е само за преглед: хората в нея виждат и изтеглят данните си, но не могат да въвеждат нови. След „Платен до“ втора фирма в профил чака плащане, а първата минава на плана по подразбиране.'),

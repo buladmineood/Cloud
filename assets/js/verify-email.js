@@ -1,4 +1,4 @@
-import { api, h, showError } from './core.js?v=45c445e7c6';
+import { api, h, showError } from './core.js?v=11a55ef1d2';
 
 // Потвърждава се с бутон, а не при отваряне: пощенските програми сами отварят линковете при проверка за вируси.
 const STORAGE_KEY = 'bc_verify_token';

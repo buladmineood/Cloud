@@ -1,6 +1,6 @@
 // Страницата, която клиентът отваря от имейла: преглед на офертата, PDF и отговор „Приемам“ или „Отказвам“.
-import { addressLine, api, formatDate, formValues, h, icon, money, num, round2, showError, showFieldErrors } from './core.js?v=45c445e7c6';
-import { buildPdf, saveFile } from './pdf.js?v=45c445e7c6';
+import { addressLine, api, formatDate, formValues, h, icon, money, num, round2, showError, showFieldErrors } from './core.js?v=11a55ef1d2';
+import { buildPdf, saveFile } from './pdf.js?v=11a55ef1d2';
 
 const root = document.getElementById('offer');
 

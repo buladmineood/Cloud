@@ -22,6 +22,9 @@ MS_CERT_THUMBPRINT = "bj_ulRIfr8ADQUzNsS7q5wWRc_7WqSG9ZOQz1yDl_z8"
 # Кутията в MAIL_FROM има право да праща само от себе си (scripts/setup-mail.ps1, Exchange RBAC).
 MAIL_ENABLED = "true"
 MAIL_FROM = "no-reply@cloud.buladmin.eu"
+# Имейли на БУЛАДМИН, които само БУЛАДМИН и фирмите с „Партньор“ (БУЛАДМИН → Организации) посочват за отговор
+# при изпращане и като имейл на фирмата. Няколко — със запетая.
+RESERVED_REPLY_TO = "call@bulmail.eu"
 # Отпечатък (RFC 7638) на ACME акаунта в Let's Encrypt; публичен. Виж scripts/biss-cert.mjs.
 ACME_THUMBPRINT = "3I8TlbMUUaYYJBGRviuy4tINvW-uULY3MvqtW2Xmt_g"
 

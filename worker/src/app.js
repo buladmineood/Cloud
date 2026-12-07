@@ -233,6 +233,10 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
   // Профил, създаден с регистрация или с Microsoft акаунт от друга организация, работи едва след потвърден имейл.
   const needsVerification = (user) => !!user.verifyTokenHash && !user.emailVerifiedAt;
   const isPlatformAdmin = (user) => user.platformRole === PLATFORM_ADMIN;
+  // Имейли на БУЛАДМИН (RESERVED_REPLY_TO): само БУЛАДМИН и разрешените партньори ги посочват за отговор и в данните на фирмата.
+  const RESERVED_MAIL_ERROR = 'Този имейл се ползва само от БУЛАДМИН и разрешени партньори. Посочете свой имейл.';
+  const mayUseMail = (user, org, email) => !String(env.RESERVED_REPLY_TO || '').toLowerCase().split(/[,;\s]+/).includes(String(email || '').toLowerCase())
+    || isPlatformAdmin(user) || org?.mailPartner === 'Да';
 
   async function requireUser(request, { allowUnverified = false } = {}) {
     const user = await getUser(request);
@@ -1466,6 +1470,15 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     if (!to.length) errors.to = 'Въведете поне един имейл.';
     const subject = clean(body.subject, 200) || `${docTitle(doc)} от ${ctx.org.name}`;
     const message = clean(body.message, 4000, { multiline: true });
+    // Отговорът на клиента отива на посочения имейл; без него — на имейла на фирмата или на изпращащия.
+    const company = companyOf(ctx.org);
+    let replyTo = clean(body.replyTo, 200).toLowerCase();
+    if (replyTo) {
+      if (!isValidEmail(replyTo)) errors.replyTo = 'Невалиден имейл.';
+      else if (!mayUseMail(ctx.user, ctx.org, replyTo)) errors.replyTo = RESERVED_MAIL_ERROR;
+    } else {
+      replyTo = company.email && mayUseMail(ctx.user, ctx.org, company.email) ? company.email : ctx.user.id;
+    }
     let pdf;
     if (doc.signedFileId) {
       pdf = await ctx.db.downloadFile(doc.signedFileId);
@@ -1490,8 +1503,6 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
       patch.publicTokenHash = await hashToken(token);
       link = offerLink(token);
     }
-    const company = companyOf(ctx.org);
-    const replyTo = company.email || ctx.user.id;
     const currency = doc.currency || 'EUR';
     const details = [
       ['Документ', docTitle(doc)],
@@ -1701,6 +1712,7 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     const user = await requireUser(request);
     const body = await readBody(request);
     const { values, errors } = validateCompany(body);
+    if (values.email && !mayUseMail(user, null, values.email)) errors.email = RESERVED_MAIL_ERROR;
     const plans = await loadPlans();
     const platform = isPlatformAdmin(user);
     const freeAllowed = platform || !(await hasOwnOrg(user));
@@ -1800,6 +1812,7 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     const ctx = await orgContext(request, { role: 'admin' });
     const body = await readBody(request);
     const { values, errors } = validateCompany(body);
+    if (values.email && values.email !== ctx.org.email && !mayUseMail(ctx.user, ctx.org, values.email)) errors.email = RESERVED_MAIL_ERROR;
     // Сметките идват като списък; без него първата сметка е от полетата IBAN/BIC/Банка.
     const rawAccounts = Array.isArray(body.bankAccounts)
       ? body.bankAccounts
@@ -1960,6 +1973,7 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
           id: o.id,
           status: paymentDue(o, today()) && o.orgStatus === 'Активна' ? 'Чака плащане' : o.orgStatus,
           paidOnly: o.paidOnly === 'Да',
+          mailPartner: o.mailPartner === 'Да',
           planId: o.planId,
           effectivePlan: plan.id,
           planUntil: o.planUntil || '',
@@ -2005,6 +2019,7 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     }
     if (body.adminNotes !== undefined) patch.adminNotes = clean(body.adminNotes, MAX_MULTILINE, { multiline: true });
     if (body.paidOnly !== undefined) patch.paidOnly = body.paidOnly === true || body.paidOnly === 'Да' ? 'Да' : 'Не';
+    if (body.mailPartner !== undefined) patch.mailPartner = body.mailPartner === true || body.mailPartner === 'Да' ? 'Да' : 'Не';
     // Фирма само с платен план не може да е активна на безплатния план.
     const plans = await loadPlans();
     const finalPlan = patch.planId ?? org.planId;
@@ -2015,6 +2030,7 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     failIfErrors(errors);
     if (!Object.keys(patch).length) return json({ ok: true });
     patch.updatedAt = nowIso();
+    if (patch.mailPartner) await store.ensureColumns('orgs');
     await store.update('orgs', orgId, patch);
     await audit({ user, org }, 'orgs', orgId, 'Промяна от БУЛАДМИН', changedLabels('orgs', org, patch).filter((l) => l !== 'Обновена').join(', '));
     return json({ ok: true });

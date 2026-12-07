@@ -267,6 +267,20 @@ export class GraphStore {
     this.itemIds.delete(`${table}:${id}`);
   }
 
+  // Добавя липсващите колони от schema.json в съществуваща таблица (нови полета след създаването на сайта).
+  // Проверява се веднъж за таблица в рамките на една инстанция.
+  async ensureColumns(table) {
+    this.columnsChecked ??= new Set();
+    if (this.columnsChecked.has(table)) return;
+    const url = `${GRAPH}/sites/${this.siteRef()}/lists/${encodeURIComponent(schema[table].title)}/columns`;
+    const { value } = await this.request(`${url}?$select=name`);
+    const names = new Set(value.map((c) => c.name));
+    for (const column of COLUMNS[table].filter((c) => !names.has(c.name))) {
+      await this.request(url, { method: 'POST', body: JSON.stringify(columnDefinition(column)) });
+    }
+    this.columnsChecked.add(table);
+  }
+
   // --- Файлове в библиотеката „Документи“ на сайта (лога и PDF) ---
 
   // Адресът на сайта с „:“ не може да се комбинира с път на файл с „:“, затова се взима ID на библиотеката.
@@ -367,6 +381,7 @@ export class MemoryStore {
   async siteStatus(sitePath) { return (this.root || this).sites.has(sitePath) ? 'ready' : 'missing'; }
   async createSite({ sitePath }) { this.forSite(sitePath); return 'ready'; }
   async ensureLists() { return { done: true, siteId: 'memory' }; }
+  async ensureColumns() {}
   async uploadFile(path, bytes, contentType) {
     const existing = [...this.files].find(([, f]) => f.path === path);
     const id = existing ? existing[0] : `item-${this.files.size + 1}`;

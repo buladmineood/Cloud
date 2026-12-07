@@ -114,7 +114,7 @@ const publicUser = (u) => ({
 
 // Сумите са във валутата на документа; полетата *Eur са равностойността в евро по курса на документа.
 function publicDocument(d) {
-  const { orgId, publicTokenHash, ...rest } = d;
+  const { orgId, publicTokenHash, signedFileId, ...rest } = d;
   const currency = d.currency || 'EUR';
   const rate = currency === 'EUR' ? 1 : Number(d.exchangeRate) || 1;
   const eur = (n) => round2((Number(n) || 0) / rate);
@@ -1225,7 +1225,11 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     const user = purpose === 'login' ? null : await requireUser(request);
     const server = await kepServer();
     let contents;
+    const extra = {};
     if (purpose === 'pdf') {
+      // Хешът на PDF и документът (по желание) остават в токена: по тях се проверява запазеният подписан файл.
+      extra.g = clean(body.digest, 100);
+      extra.r = clean(body.ref, 40);
       const chain = Array.isArray(body.chain) ? body.chain : [];
       if (!chain[0]) throw new HttpError(422, 'Изберете сертификат.');
       contents = await signedAttributes(chain[0], clean(body.digest, 100)).catch((err) => { throw new HttpError(422, err.message); });
@@ -1233,7 +1237,7 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
       // Еднократно предизвикателство: какво, за кого, кога — за да не може подписът да се ползва повторно.
       contents = new TextEncoder().encode(JSON.stringify({ service: 'BulAdmin Cloud', origin: env.APP_ORIGIN, purpose, user: user?.id || '', nonce: randomToken(16), at: nowIso() }));
     }
-    const token = await signToken({ k: 'kep', p: purpose, h: await contentHash(contents), u: user?.id || '' }, env.SESSION_SECRET, 600);
+    const token = await signToken({ k: 'kep', p: purpose, h: await contentHash(contents), u: user?.id || '', ...extra }, env.SESSION_SECRET, 600);
     return json({
       token,
       contents: toB64(contents),
@@ -1263,7 +1267,12 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     const user = await requireUser(request);
     const { body, token, contents, chain, report } = await kepVerified(request, 'pdf');
     if (token.u !== user.id) throw new HttpError(403, 'Заявката е на друг потребител.');
-    return json({ cms: toB64(buildCms(chain, contents, body.signature)), report: publicReport(report) });
+    const cms = buildCms(chain, contents, body.signature);
+    // Разписка за запазване на подписания PDF при документа: кой, кой документ, хешът на PDF и на подписа.
+    const receipt = token.r && report.ok ? await signToken({
+      k: 'kep-pdf', u: user.id, r: token.r, g: token.g, c: await contentHash(cms), s: report.signer.name || '',
+    }, env.SESSION_SECRET, 3600) : '';
+    return json({ cms: toB64(cms), report: publicReport(report), receipt });
   }
 
   async function kepLink(request) {
@@ -1384,7 +1393,67 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     return [...new Set(list)];
   }
 
+  // --- Подписан с КЕП документ: пази се веднъж и после се сваля и изпраща същият файл ---
+
+  // Проверява, че PDF е точно подписаният: ByteRange покрива целия файл без мястото за подписа,
+  // хешът на покритите байтове е този, за който е съставен подписът, а в мястото е издаденият CMS.
+  async function checkSignedPdf(bytes, receipt) {
+    const text = new TextDecoder('latin1').decode(bytes);
+    const ranges = [...text.matchAll(/\/ByteRange\s*\[\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*\]/g)];
+    if (ranges.length !== 1) return false;
+    const [a, b, c, d] = ranges[0].slice(1).map(Number);
+    if (a !== 0 || !(b < c) || c + d !== bytes.length || text[b] !== '<' || text[c - 1] !== '>') return false;
+    const covered = new Uint8Array(b + d);
+    covered.set(bytes.subarray(0, b), 0);
+    covered.set(bytes.subarray(c, c + d), b);
+    if (toB64(new Uint8Array(await crypto.subtle.digest('SHA-256', covered))) !== receipt.g) return false;
+    const hex = text.slice(b + 1, c - 1);
+    if (!/^[0-9a-fA-F]+$/.test(hex)) return false;
+    const gap = Uint8Array.from(hex.match(/../g), (x) => parseInt(x, 16));
+    // Дължината на CMS (DER SEQUENCE); след него мястото е допълнено с нули.
+    if (gap[0] !== 0x30) return false;
+    let len = gap[1];
+    let head = 2;
+    if (len & 0x80) {
+      const n = len & 0x7f;
+      if (n < 1 || n > 4) return false;
+      len = 0;
+      for (let i = 0; i < n; i += 1) len = len * 256 + gap[2 + i];
+      head = 2 + n;
+    }
+    if (head + len > gap.length) return false;
+    return await contentHash(gap.subarray(0, head + len)) === receipt.c;
+  }
+
+  async function saveSignedDocument(request, id, url) {
+    const ctx = await orgContext(request, { role: 'editor' });
+    const doc = await getRecord(ctx, 'documents', id);
+    if (!doc.number || ['Чернова', 'Анулиран'].includes(doc.docStatus)) throw new HttpError(409, 'Подписва се само издаден документ.');
+    if (doc.signedFileId) throw new HttpError(409, 'Документът вече е подписан с КЕП.');
+    const receipt = await verifyToken(url.searchParams.get('receipt'), env.SESSION_SECRET, now().getTime());
+    if (!receipt || receipt.k !== 'kep-pdf' || receipt.r !== id) throw new HttpError(400, 'Подписът не е за този документ или е изтекъл. Подпишете отново.');
+    if (receipt.u !== ctx.user.id) throw new HttpError(403, 'Подписът е направен от друг потребител.');
+    const { bytes } = await readBytes(request, MAX_ATTACHMENT_BYTES, ['application/pdf']);
+    if (!(await checkSignedPdf(bytes, receipt))) throw new HttpError(422, 'Файлът не е подписаният PDF на документа.');
+    const fileId = await ctx.db.uploadFile(`Подписани документи/${doc.docType} ${doc.number} (${id}).pdf`, bytes, 'application/pdf');
+    await ctx.db.ensureColumns('documents');
+    const patch = { signedFileId: fileId, signedAt: nowIso(), signedBy: receipt.s, updatedAt: nowIso() };
+    await ctx.db.update('documents', id, patch);
+    await audit(ctx, 'documents', id, 'Подписан с КЕП', receipt.s);
+    return json(publicDocument({ ...doc, ...patch }));
+  }
+
+  async function getSignedDocument(request, id) {
+    const ctx = await orgContext(request);
+    const doc = await getRecord(ctx, 'documents', id);
+    if (!doc.signedFileId) throw new HttpError(404, 'Документът не е подписан с КЕП.');
+    return new Response(await ctx.db.downloadFile(doc.signedFileId), {
+      headers: { 'content-type': 'application/pdf', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' },
+    });
+  }
+
   // PDF се създава в браузъра и идва тук само за да се прикачи към имейла; не се пази никъде.
+  // Подписан с КЕП документ се изпраща от запазения файл.
   async function sendDocument(request, id) {
     const ctx = await orgContext(request, { role: 'editor' });
     if (!mailEnabled) throw new HttpError(503, 'Имейлите са изключени в системата.');
@@ -1398,11 +1467,15 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     const subject = clean(body.subject, 200) || `${docTitle(doc)} от ${ctx.org.name}`;
     const message = clean(body.message, 4000, { multiline: true });
     let pdf;
-    try {
-      const b64 = String(body.pdf || '');
-      pdf = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-    } catch {
-      pdf = new Uint8Array(0);
+    if (doc.signedFileId) {
+      pdf = await ctx.db.downloadFile(doc.signedFileId);
+    } else {
+      try {
+        const b64 = String(body.pdf || '');
+        pdf = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+      } catch {
+        pdf = new Uint8Array(0);
+      }
     }
     if (pdf.length > MAX_ATTACHMENT_BYTES) errors.pdf = 'PDF е твърде голям.';
     else if (new TextDecoder().decode(pdf.slice(0, 5)) !== '%PDF-') errors.pdf = 'Липсва PDF на документа.';
@@ -1438,7 +1511,7 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     }, {
       cc,
       replyTo,
-      attachments: [{ name: `${doc.docType} ${doc.number}.pdf`, contentType: 'application/pdf', bytes: pdf }],
+      attachments: [{ name: `${doc.docType} ${doc.number}${doc.signedFileId ? ' (подписан с КЕП)' : ''}.pdf`, contentType: 'application/pdf', bytes: pdf }],
     });
     if (!sent) throw new HttpError(502, 'Имейлът не беше изпратен. Опитайте отново след малко.');
     await ctx.db.update('documents', id, patch);
@@ -2354,6 +2427,8 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     if (method === 'POST' && (m = path.match(/^\/api\/eop\/notices\/(\d{1,12})\/follow$/))) return followNotice(request, m[1]);
     if (method === 'PUT' && path === '/api/eop/alert') return saveEopAlert(request);
     if (method === 'POST' && (m = path.match(/^\/api\/documents\/([\w-]{1,40})\/send$/))) return sendDocument(request, m[1]);
+    if (method === 'PUT' && (m = path.match(/^\/api\/documents\/([\w-]{1,40})\/signed$/))) return saveSignedDocument(request, m[1], url);
+    if (method === 'GET' && (m = path.match(/^\/api\/documents\/([\w-]{1,40})\/signed$/))) return getSignedDocument(request, m[1]);
     if (method === 'GET' && (m = path.match(/^\/api\/history\/(\w+)\/([^/]{1,200})$/))) return history(request, m[1], decodeURIComponent(m[2]));
     if ((m = path.match(/^\/api\/data\/(\w+)(?:\/([\w-]{1,40}))?$/)) && GENERIC.includes(m[1])) {
       if (method === 'POST' && !m[2]) return createGeneric(request, m[1]);

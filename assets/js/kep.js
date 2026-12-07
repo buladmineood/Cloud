@@ -2,8 +2,8 @@
 // BISS показва избора на сертификат и пита за ПИН; сървърът подписва заявките към BISS със сертификата
 // на услугата, проверява веригата до доставчик от националния списък, срока и отменянето (OCSP) и
 // сглобява CMS подписа. PDF-ът се подписва тук (PAdES, ETSI.CAdES.detached) и не се пази никъде.
-import { api, h, toast } from './core.js?v=785c294c84';
-import { pdfLibs } from './pdf.js?v=785c294c84';
+import { api, h, toast } from './core.js?v=45c445e7c6';
+import { pdfLibs } from './pdf.js?v=45c445e7c6';
 
 const SIG_BYTES = 16384; // място за CMS подписа в PDF (веригата + подписа)
 const PLACEHOLDER = 9999999999;
@@ -149,7 +149,7 @@ function drawStamp(PDFLib, page, { font, fontBold, report, at }) {
   const who = [report.signer.name, report.signer.organization].filter(Boolean).join(', ');
   const lines = [
     [report.qualified ? 'Подписан с квалифициран електронен подпис (КЕП)' : 'Подписан с електронен подпис', fontBold, navy],
-    [[who, stampTime(at), report.provider?.name].filter(Boolean).join(' · '), font, ink2],
+    [[who, stampTime(at)].filter(Boolean).join(' · '), font, ink2],
   ];
   const padX = 6;
   const maxW = page.getWidth() - 80;
@@ -206,23 +206,24 @@ const b64 = (bytes) => { let s = ''; for (let i = 0; i < bytes.length; i += 0x80
 const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
 /** Подписва PDF с КЕП. Връща подписаните байтове и отчета за сертификата, или null при отказ. */
-export async function signPdf(pdfBytes, { reason = 'Подписан с КЕП' } = {}) {
+// ref: ID на документа в системата — тогава сървърът връща и разписка (receipt), с която подписаният PDF се запазва при него.
+export async function signPdf(pdfBytes, { reason = 'Подписан с КЕП', ref = '' } = {}) {
   const { biss, chain } = await chooseCertificate();
   const report = await api('/kep/check', { method: 'POST', body: { chain } });
   if (!(await reportDialog(report, { confirmLabel: 'Подпишете' }))) return null;
   const prepared = await withPlaceholder(pdfBytes, { reason, report });
-  const prep = await api('/kep/prepare', { method: 'POST', body: { purpose: 'pdf', digest: b64(prepared.digest), chain } });
+  const prep = await api('/kep/prepare', { method: 'POST', body: { purpose: 'pdf', digest: b64(prepared.digest), chain, ref } });
   const signature = await bissSign(biss, chain, prep);
   const done = await api('/kep/sign', { method: 'POST', body: { token: prep.token, contents: prep.contents, signature, chain } });
   const cms = unb64(done.cms);
   if (cms.length > SIG_BYTES) throw new Error('Подписът е по-голям от мястото в PDF.');
   const hexBytes = new TextEncoder().encode([...cms].map((x) => x.toString(16).padStart(2, '0')).join('').toUpperCase());
   prepared.bytes.set(hexBytes, prepared.start + 1);
-  return { bytes: prepared.bytes, report: done.report };
+  return { bytes: prepared.bytes, report: done.report, receipt: done.receipt };
 }
 
 export const signedName = (name) => name.replace(/\.pdf$/i, ' (подписан с КЕП).pdf');
-export const signedToast = (report) => toast(`Подписано с КЕП: ${report.signer.name}${report.provider ? ` (${report.provider.name})` : ''}.`);
+export const signedToast = (report) => toast(`Подписано с КЕП: ${report.signer.name}.`);
 
 // --- Вход и свързване с профила ---
 

@@ -246,3 +246,61 @@ test('верига на B-Trust: RSA ключ с публичен експоне
   const report = await validateChain([bt.operational], { trustedList: list, ocsp: false, now: new Date('2026-12-07') });
   assert.equal(report.provider?.name, 'БОРИКА АД', 'веригата стига до органа от списъка');
 });
+
+// PDF с място за подписа, както го прави браузърът: ByteRange с числа с фиксирана ширина и <00…> за CMS.
+function placeholderPdf(slot = 8192) {
+  const pad = (n) => String(n).padStart(10, '0');
+  const build = (b, c, d) => `%PDF-1.7\n1 0 obj << /Type /Sig /ByteRange [0 ${pad(b)} ${pad(c)} ${pad(d)}] /Contents <${'0'.repeat(slot * 2)}> >>\nendobj\n%%EOF\n`;
+  const probe = build(0, 0, 0);
+  const start = probe.indexOf('<0');
+  const end = start + slot * 2 + 2;
+  const bytes = new TextEncoder().encode(build(start, end, probe.length - end));
+  const covered = new Uint8Array(start + bytes.length - end);
+  covered.set(bytes.subarray(0, start), 0);
+  covered.set(bytes.subarray(end), start);
+  return { bytes, start, covered };
+}
+
+test('подписан документ: пази се веднъж при документа, сваля се и се изпраща същият файл', async () => {
+  resetTrustedListCache();
+  resetServerCertCache();
+  const { call, store } = setup({}, { fetchImpl, mail: true, env: { BISS_SERVER_JSON: JSON.stringify(SERVER) } });
+  const draft = await call('POST', '/api/documents', { as: 'user@x.bg', body: { docType: 'Фактура', companyId: 'CO-1', lines: [{ name: 'Услуга', qty: 1, price: 10, vatRate: 20 }] } });
+  const id = draft.data.id;
+  await call('POST', `/api/documents/${id}/issue`, { as: 'user@x.bg' });
+  const pdf = placeholderPdf();
+  const digest = toB64(new Uint8Array(await crypto.subtle.digest('SHA-256', pdf.covered)));
+  const body = await signed(call, 'pdf', { as: 'user@x.bg', body: { digest, ref: id } });
+  const done = (await call('POST', '/api/kep/sign', { as: 'user@x.bg', body })).data;
+  assert.ok(done.receipt, 'разписка за запазване');
+  const hex = [...fromB64(done.cms)].map((x) => x.toString(16).padStart(2, '0')).join('').toUpperCase();
+  const final = pdf.bytes.slice();
+  final.set(new TextEncoder().encode(hex), pdf.start + 1);
+  const put = (bytes, receipt = done.receipt, as = 'user@x.bg', docId = id) => call('PUT', `/api/documents/${docId}/signed?receipt=${encodeURIComponent(receipt)}`, { as, raw: bytes, type: 'application/pdf' });
+
+  const tampered = final.slice();
+  tampered[10] ^= 1;
+  assert.equal((await put(tampered)).status, 422, 'променен PDF');
+  const wrongCms = final.slice();
+  wrongCms[pdf.start + 40] = wrongCms[pdf.start + 40] === 0x41 ? 0x42 : 0x41;
+  assert.equal((await put(wrongCms)).status, 422, 'друг подпис');
+  assert.equal((await put(final, 'x.y')).status, 400, 'подправена разписка');
+  assert.equal((await put(final, done.receipt, 'admin@x.bg')).status, 403, 'разписката е на друг потребител');
+  assert.equal((await put(final, done.receipt, 'viewer@x.bg')).status, 403, 'наблюдател не записва');
+  assert.equal((await call('GET', `/api/documents/${id}/signed`, { as: 'user@x.bg' })).status, 404);
+
+  const saved = await put(final);
+  assert.equal(saved.status, 200);
+  assert.equal(saved.data.signedBy, 'Иван Петров Иванов');
+  assert.ok(saved.data.signedAt);
+  assert.equal(saved.data.signedFileId, undefined, 'ID на файла не излиза навън');
+  assert.equal((await put(final)).status, 409, 'подписва се веднъж');
+  const got = await call('GET', `/api/documents/${id}/signed`, { as: 'viewer@x.bg' });
+  assert.deepEqual(got.data, final);
+
+  const sent = await call('POST', `/api/documents/${id}/send`, { as: 'user@x.bg', body: { to: 'klient@firma.bg', pdf: '' } });
+  assert.equal(sent.status, 200);
+  const mail = (store.sentMail || store.parent?.sentMail).at(-1);
+  assert.match(mail.attachments[0].name, /подписан с КЕП/);
+  assert.deepEqual(mail.attachments[0].bytes, final);
+});

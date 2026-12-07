@@ -1,13 +1,13 @@
 import {
   addressLine, api, confirmDialog, downloadCsv, emptyState, fatal, field, formatDate, formatTime, formDialog, formValues, h, icon, linkBox,
   money, mountShell, norm, num, pageHead, parseNum, pill, round2, selectField, setOrg, showError, showFieldErrors, timeAgo, toast, today,
-} from './core.js?v=785c294c84';
-import { buildPdf, saveFile } from './pdf.js?v=785c294c84';
-import { FORM_GROUPS } from './forms.js?v=785c294c84';
-import { eikLookup } from './lookup.js?v=785c294c84';
-import { linkKep, reportView, signedName, signedToast, signPdf } from './kep.js?v=785c294c84';
-import { balanceConfirmation, cashOrder, handoverProtocol, paymentReminder, ZOP_DOCS, ZOP_NOTE, zopDocument } from './letters.js?v=785c294c84';
-import { DEFAULT_COUNTRY, placeAutocomplete } from './places.js?v=785c294c84';
+} from './core.js?v=45c445e7c6';
+import { buildPdf, saveFile } from './pdf.js?v=45c445e7c6';
+import { FORM_GROUPS } from './forms.js?v=45c445e7c6';
+import { eikLookup } from './lookup.js?v=45c445e7c6';
+import { linkKep, reportView, signedName, signedToast, signPdf } from './kep.js?v=45c445e7c6';
+import { balanceConfirmation, cashOrder, handoverProtocol, paymentReminder, ZOP_DOCS, ZOP_NOTE, zopDocument } from './letters.js?v=45c445e7c6';
+import { DEFAULT_COUNTRY, placeAutocomplete } from './places.js?v=45c445e7c6';
 
 let shell;
 let main;
@@ -1196,21 +1196,29 @@ async function viewDocument(id, query) {
           const button = event.currentTarget;
           button.disabled = true;
           try {
-            saveFile(await makePdf(doc), pdfName(doc));
+            if (doc.signedAt) saveFile(await api(`/documents/${id}/signed`, { raw: true }), signedName(pdfName(doc)));
+            else saveFile(await makePdf(doc), pdfName(doc));
           } catch (err) {
             toast(err.message, 'error');
           }
           button.disabled = false;
         },
-      }, icon('download', 18), 'Изтеглете PDF'),
-      doc.number && h('button', {
-        class: 'btn btn--ghost', type: 'button', title: 'Квалифициран електронен подпис чрез B-Trust BISS; PDF-ът се подписва и сваля, без да се пази',
+      }, icon('download', 18), doc.signedAt ? 'Изтеглете подписания PDF' : 'Изтеглете PDF'),
+      doc.number && !doc.signedAt && canEdit() && !['Чернова', 'Анулиран'].includes(doc.docStatus) && h('button', {
+        class: 'btn btn--ghost', type: 'button', title: 'Квалифициран електронен подпис чрез B-Trust BISS; подписаният PDF се пази при документа и се изпраща по имейл',
         onclick: async (event) => {
           const button = event.currentTarget;
           button.disabled = true;
           try {
-            const signed = await signPdf(await makePdf(doc), { reason: `${doc.docType} № ${doc.number}` });
-            if (signed) { saveFile(signed.bytes, signedName(pdfName(doc))); signedToast(signed.report); }
+            const signed = await signPdf(await makePdf(doc), { reason: `${doc.docType} № ${doc.number}`, ref: id });
+            if (signed) {
+              saveFile(signed.bytes, signedName(pdfName(doc)));
+              await api(`/documents/${id}/signed?receipt=${encodeURIComponent(signed.receipt)}`, { method: 'PUT', bytes: signed.bytes, type: 'application/pdf' });
+              signedToast(signed.report);
+              await refresh();
+              route();
+              return;
+            }
           } catch (err) {
             toast(err.message, 'error');
           }
@@ -1239,6 +1247,7 @@ async function viewDocument(id, query) {
           h('dt', {}, 'Контрагент'), h('dd', {}, refLink('companies', doc.companyId)),
           doc.dealId && [h('dt', {}, 'Сделка'), h('dd', {}, refLink('deals', doc.dealId))],
           h('dt', {}, 'Издаден'), h('dd', {}, `${formatTime(doc.issuedAt)} · ${doc.issuedBy}`),
+          doc.signedAt && [h('dt', {}, 'Подписан с КЕП'), h('dd', {}, `${formatTime(doc.signedAt)} · ${doc.signedBy}`)],
           doc.sentAt && [h('dt', {}, 'Изпратен по имейл'), h('dd', {}, `${formatTime(doc.sentAt)} до ${doc.sentTo}`)],
           doc.docType === 'Оферта' && doc.sentAt && doc.docStatus === 'Издаден' && [h('dt', {}, 'Линк за клиента'), h('dd', {}, 'Клиентът може да приеме или откаже офертата от имейла.')],
           doc.decisionAt && [h('dt', {}, 'Отговор на клиента'), h('dd', {}, `${doc.docStatus} от ${doc.decisionBy} на ${formatTime(doc.decisionAt)}`)],
@@ -1273,13 +1282,15 @@ async function sendDialog(doc) {
       h('p', { class: 'small muted' }, [
         isOffer && doc.docStatus === 'Издаден' && !(doc.dueDate && doc.dueDate < today()) ? 'Клиентът ще получи и линк, през който да приеме или откаже офертата. ' : '',
         isOffer && doc.dueDate && doc.dueDate < today() ? `Внимание: офертата е валидна до ${formatDate(doc.dueDate)} и клиентът вече не може да я приеме през линка. ` : '',
+        doc.signedAt ? 'Прикача се подписаният с КЕП PDF. ' : '',
         `Отговорите на клиента отиват до ${data.company.email || me.user.email}. `,
         data.plan.maxEmails !== '' ? `Изпратени този месец: ${limitText('maxEmails')}.` : '',
       ].join('')),
     ].filter(Boolean),
     submitLabel: 'Изпратете',
     onSubmit: async (body) => {
-      const pdf = toBase64(await makePdf(doc));
+      // Подписаният с КЕП PDF е на сървъра и се прикача оттам.
+      const pdf = doc.signedAt ? '' : toBase64(await makePdf(doc));
       return api(`/documents/${doc.id}/send`, { method: 'POST', body: { ...body, pdf } });
     },
   });

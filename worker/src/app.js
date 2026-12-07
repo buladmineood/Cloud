@@ -233,10 +233,25 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
   // Профил, създаден с регистрация или с Microsoft акаунт от друга организация, работи едва след потвърден имейл.
   const needsVerification = (user) => !!user.verifyTokenHash && !user.emailVerifiedAt;
   const isPlatformAdmin = (user) => user.platformRole === PLATFORM_ADMIN;
-  // Имейли на БУЛАДМИН (RESERVED_REPLY_TO): само БУЛАДМИН и разрешените партньори ги посочват за отговор и в данните на фирмата.
+  // Имейли на БУЛАДМИН (RESERVED_REPLY_TO): ползва ги само фирма с отметка „Партньор“ (вкл. фирмата на БУЛАДМИН),
+  // за отговор и като имейл на фирмата. Решава фирмата, а не кой е влязъл: и администратор на БУЛАДМИН,
+  // който работи в чужда фирма, не може да ги сложи там.
   const RESERVED_MAIL_ERROR = 'Този имейл се ползва само от БУЛАДМИН и разрешени партньори. Посочете свой имейл.';
-  const mayUseMail = (user, org, email) => !String(env.RESERVED_REPLY_TO || '').toLowerCase().split(/[,;\s]+/).includes(String(email || '').toLowerCase())
-    || isPlatformAdmin(user) || org?.mailPartner === 'Да';
+  // Запис „@домейн“ обхваща домейна и всичките му поддомейни; иначе е точен адрес.
+  const isReservedMail = (email) => {
+    const addr = String(email || '').trim().toLowerCase();
+    const domain = addr.split('@').pop();
+    return String(env.RESERVED_REPLY_TO || '').toLowerCase().split(/[,;\s]+/).filter(Boolean).some((rule) => (rule.startsWith('@')
+      ? domain === rule.slice(1) || domain.endsWith(`.${rule.slice(1)}`)
+      : addr === rule));
+  };
+  const mayUseMail = (org, email) => !isReservedMail(email) || org?.mailPartner === 'Да';
+  // Данните на фирмата за документите и имейлите: запазен имейл без разрешение не излиза никъде.
+  const ownCompany = (org) => {
+    const company = companyOf(org);
+    if (company.email && !mayUseMail(org, company.email)) company.email = '';
+    return company;
+  };
 
   async function requireUser(request, { allowUnverified = false } = {}) {
     const user = await getUser(request);
@@ -729,7 +744,7 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     data.users = members.map((m, i) => users[i] && ({
       ...publicUser(users[i]), role: m.role, isActive: m.isActive === 'Да' && users[i].isActive === 'Да' ? 'Да' : 'Не',
     })).filter(Boolean);
-    data.company = companyOf(ctx.org);
+    data.company = ownCompany(ctx.org);
     data.org = {
       id: ctx.org.id, name: ctx.org.name, status: ctx.org.orgStatus, hasLogo: !!ctx.org.logoItemId, planUntil: ctx.org.planUntil || '',
     };
@@ -972,7 +987,7 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
       }
     }
     failIfErrors(errors);
-    const company = companyOf(ctx.org);
+    const company = ownCompany(ctx.org);
     const stamp = nowIso();
     const record = {
       id: newId('documents'),
@@ -1054,7 +1069,7 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
   async function issueDocument(request, id) {
     const ctx = await orgContext(request, { role: 'editor' });
     const doc = await getDraft(ctx, id);
-    const company = companyOf(ctx.org);
+    const company = ownCompany(ctx.org);
     const lines = parseJson(doc.lines, []);
     if (!lines.length) throw new HttpError(422, 'Документът няма редове.');
     if (!company.name || !isValidEik(company.eik)) {
@@ -1143,7 +1158,7 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     }
     const lines = parseJson(source.lines, []);
     const totals = computeTotals(lines, docType);
-    const company = companyOf(ctx.org);
+    const company = ownCompany(ctx.org);
     const stamp = nowIso();
     const record = {
       id: newId('documents'),
@@ -1471,13 +1486,14 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     const subject = clean(body.subject, 200) || `${docTitle(doc)} от ${ctx.org.name}`;
     const message = clean(body.message, 4000, { multiline: true });
     // Отговорът на клиента отива на посочения имейл; без него — на имейла на фирмата или на изпращащия.
-    const company = companyOf(ctx.org);
+    const company = ownCompany(ctx.org);
     let replyTo = clean(body.replyTo, 200).toLowerCase();
     if (replyTo) {
       if (!isValidEmail(replyTo)) errors.replyTo = 'Невалиден имейл.';
-      else if (!mayUseMail(ctx.user, ctx.org, replyTo)) errors.replyTo = RESERVED_MAIL_ERROR;
+      else if (!mayUseMail(ctx.org, replyTo)) errors.replyTo = RESERVED_MAIL_ERROR;
     } else {
-      replyTo = company.email && mayUseMail(ctx.user, ctx.org, company.email) ? company.email : ctx.user.id;
+      // Имейлът на служител на БУЛАДМИН в чужда фирма не се дава за отговор.
+      replyTo = company.email || (mayUseMail(ctx.org, ctx.user.id) ? ctx.user.id : '');
     }
     let pdf;
     if (doc.signedFileId) {
@@ -1518,10 +1534,10 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
       ].filter(Boolean),
       details,
       action: link ? { label: 'Прегледайте и отговорете', url: link } : undefined,
-      footer: `Изпратено от ${ctx.org.name} чрез BulAdmin Cloud. За въпроси отговорете на този имейл — отговорът отива до ${replyTo}.`,
+      footer: replyTo ? `Изпратено от ${ctx.org.name} чрез BulAdmin Cloud. За въпроси отговорете на този имейл — отговорът отива до ${replyTo}.` : `Изпратено от ${ctx.org.name} чрез BulAdmin Cloud.`,
     }, {
       cc,
-      replyTo,
+      replyTo: replyTo || undefined,
       attachments: [{ name: `${doc.docType} ${doc.number}${doc.signedFileId ? ' (подписан с КЕП)' : ''}.pdf`, contentType: 'application/pdf', bytes: pdf }],
     });
     if (!sent) throw new HttpError(502, 'Имейлът не беше изпратен. Опитайте отново след малко.');
@@ -1712,7 +1728,7 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     const user = await requireUser(request);
     const body = await readBody(request);
     const { values, errors } = validateCompany(body);
-    if (values.email && !mayUseMail(user, null, values.email)) errors.email = RESERVED_MAIL_ERROR;
+    if (values.email && !mayUseMail(null, values.email)) errors.email = RESERVED_MAIL_ERROR;
     const plans = await loadPlans();
     const platform = isPlatformAdmin(user);
     const freeAllowed = platform || !(await hasOwnOrg(user));
@@ -1812,7 +1828,7 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     const ctx = await orgContext(request, { role: 'admin' });
     const body = await readBody(request);
     const { values, errors } = validateCompany(body);
-    if (values.email && values.email !== ctx.org.email && !mayUseMail(ctx.user, ctx.org, values.email)) errors.email = RESERVED_MAIL_ERROR;
+    if (values.email && !mayUseMail(ctx.org, values.email)) errors.email = RESERVED_MAIL_ERROR;
     // Сметките идват като списък; без него първата сметка е от полетата IBAN/BIC/Банка.
     const rawAccounts = Array.isArray(body.bankAccounts)
       ? body.bankAccounts
@@ -1835,7 +1851,7 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     values.dueDays ||= '7';
     await store.update('orgs', ctx.org.id, { ...values, updatedAt: nowIso() });
     await audit(ctx, 'orgs', ctx.org.id, 'Промяна на данните на фирмата', changedLabels('orgs', ctx.org, values).join(', '));
-    return json(companyOf({ ...ctx.org, ...values }));
+    return json(ownCompany({ ...ctx.org, ...values }));
   }
 
   async function uploadLogo(request) {

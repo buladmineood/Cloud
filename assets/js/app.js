@@ -1,13 +1,13 @@
 import {
   addressLine, api, confirmDialog, downloadCsv, emptyState, fatal, field, formatDate, formatTime, formDialog, formValues, h, icon, linkBox,
   money, mountShell, norm, num, pageHead, parseNum, pill, round2, selectField, setOrg, showError, showFieldErrors, timeAgo, toast, today,
-} from './core.js?v=11a55ef1d2';
-import { buildPdf, saveFile } from './pdf.js?v=11a55ef1d2';
-import { FORM_GROUPS } from './forms.js?v=11a55ef1d2';
-import { eikLookup } from './lookup.js?v=11a55ef1d2';
-import { linkKep, reportView, signedName, signedToast, signPdf } from './kep.js?v=11a55ef1d2';
-import { balanceConfirmation, cashOrder, handoverProtocol, paymentReminder, ZOP_DOCS, ZOP_NOTE, zopDocument } from './letters.js?v=11a55ef1d2';
-import { DEFAULT_COUNTRY, placeAutocomplete } from './places.js?v=11a55ef1d2';
+} from './core.js?v=c29e376e6e';
+import { buildPdf, saveFile } from './pdf.js?v=c29e376e6e';
+import { FORM_GROUPS } from './forms.js?v=c29e376e6e';
+import { eikLookup } from './lookup.js?v=c29e376e6e';
+import { linkKep, reportView, signedName, signedToast, signPdf } from './kep.js?v=c29e376e6e';
+import { balanceConfirmation, cashOrder, handoverProtocol, paymentReminder, ZOP_DOCS, ZOP_NOTE, zopDocument } from './letters.js?v=c29e376e6e';
+import { DEFAULT_COUNTRY, placeAutocomplete } from './places.js?v=c29e376e6e';
 
 let shell;
 let main;
@@ -1986,7 +1986,7 @@ async function viewPlatformOrg(id) {
       field({ name: 'planUntil', label: 'Платен до', type: 'date', value: o.planUntil, hint: 'празно = без край' }),
       selectField({ name: 'status', label: 'Статус', options: ['Активна', 'Чака плащане', 'Спряна'], value: o.status }),
       selectField({ name: 'paidOnly', label: 'Само с платен план', options: [['Не', 'Не (може да е безплатна)'], ['Да', 'Да (не е първата фирма в профил)']], value: o.paidOnly ? 'Да' : 'Не' }),
-      selectField({ name: 'mailPartner', label: 'Партньор (може да посочва call@bulmail.eu за отговор)', options: [['Не', 'Не'], ['Да', 'Да']], value: o.mailPartner ? 'Да' : 'Не' }),
+      selectField({ name: 'mailPartner', label: 'Партньор (може да ползва call@bulmail.eu и имейли @buladmin.eu)', options: [['Не', 'Не'], ['Да', 'Да']], value: o.mailPartner ? 'Да' : 'Не' }),
       h('div', { class: 'field full' }, h('label', { for: 'f-adminNotes' }, 'Бележки на БУЛАДМИН', h('span', { class: 'field__hint' }, ' (виждат ги само администраторите на БУЛАДМИН)')),
         h('textarea', { id: 'f-adminNotes', name: 'adminNotes', rows: 3, maxlength: 8000 }, o.adminNotes))),
     h('p', { class: 'small muted' }, 'Спряната или неплатена организация е само за преглед: хората в нея виждат и изтеглят данните си, но не могат да въвеждат нови. След „Платен до“ втора фирма в профил чака плащане, а първата минава на плана по подразбиране.'),

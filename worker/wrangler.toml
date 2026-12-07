@@ -23,8 +23,8 @@ MS_CERT_THUMBPRINT = "bj_ulRIfr8ADQUzNsS7q5wWRc_7WqSG9ZOQz1yDl_z8"
 MAIL_ENABLED = "true"
 MAIL_FROM = "no-reply@cloud.buladmin.eu"
 # Имейли на БУЛАДМИН, които само БУЛАДМИН и фирмите с „Партньор“ (БУЛАДМИН → Организации) посочват за отговор
-# при изпращане и като имейл на фирмата. Няколко — със запетая.
-RESERVED_REPLY_TO = "call@bulmail.eu"
+# при изпращане и като имейл на фирмата. Няколко — със запетая; „@домейн“ обхваща домейна и поддомейните му.
+RESERVED_REPLY_TO = "call@bulmail.eu, @buladmin.eu"
 # Отпечатък (RFC 7638) на ACME акаунта в Let's Encrypt; публичен. Виж scripts/biss-cert.mjs.
 ACME_THUMBPRINT = "3I8TlbMUUaYYJBGRviuy4tINvW-uULY3MvqtW2Xmt_g"
 

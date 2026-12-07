@@ -245,7 +245,7 @@ test('данните на всяка фирма са в отделен сайт 
 
 test('имейл за отговор: посочен от потребителя; имейлите на БУЛАДМИН само за разрешени партньори', async () => {
   const run = async (orgExtra) => setup({ orgs: [{ id: 'ORG-A', ...COMPANY, email: 'office@nasha.bg', planId: 'pro', orgStatus: 'Активна', ...orgExtra }] },
-    { mail: true, env: { RESERVED_REPLY_TO: 'call@bulmail.eu' } });
+    { mail: true, env: { RESERVED_REPLY_TO: 'call@bulmail.eu, @buladmin.eu' } });
   const { store, call } = await run({});
   const draft = await call('POST', '/api/documents', { as: 'admin@x.bg', body: { docType: 'Оферта', companyId: 'CO-1', lines: LINES } });
   const id = draft.data.id;
@@ -261,6 +261,32 @@ test('имейл за отговор: посочен от потребителя
   const settings = await call('PUT', '/api/org/settings', { as: 'admin@x.bg', body: { ...COMPANY, email: 'call@bulmail.eu' } });
   assert.equal(settings.status, 422);
   assert.ok(settings.data.error.fields.email, 'не и като имейл на фирмата');
+  // Администратор на БУЛАДМИН, който работи в чужда фирма, също не може да го сложи там.
+  await store.create('members', { id: 'ORG-A:staff@buladmin.eu', orgId: 'ORG-A', userId: 'staff@buladmin.eu', role: 'Администратор', isActive: 'Да' });
+  assert.equal((await call('PUT', '/api/org/settings', { as: 'staff@buladmin.eu', body: { ...COMPANY, email: 'call@bulmail.eu' } })).status, 422);
+  assert.equal((await call('POST', `/api/documents/${id}/send`, { as: 'staff@buladmin.eu', body: { to: 'k@firma.bg', replyTo: 'call@bulmail.eu', pdf: pdfBase64 } })).status, 422);
+  // Целият домейн buladmin.eu с поддомейните; подобни домейни не са засегнати.
+  for (const email of ['office@buladmin.eu', 'Info@BulAdmin.eu', 'no-reply@cloud.buladmin.eu', 'a@x.y.buladmin.eu']) {
+    assert.equal((await send(email)).status, 422, email);
+    assert.equal((await call('PUT', '/api/org/settings', { as: 'admin@x.bg', body: { ...COMPANY, email } })).status, 422, email);
+  }
+  assert.equal((await send('a@notbuladmin.eu')).status, 200);
+  assert.equal((await send('a@buladmin.eu.bg')).status, 200);
+  // Без посочен имейл за отговор служителят на БУЛАДМИН не става адрес за отговор в чужда фирма.
+  await call('PUT', '/api/org/settings', { as: 'admin@x.bg', body: { ...COMPANY, email: '' } });
+  assert.equal((await call('POST', `/api/documents/${id}/send`, { as: 'staff@buladmin.eu', body: { to: 'k@firma.bg', pdf: pdfBase64 } })).status, 200);
+  assert.equal(store.sentMail.at(-1).replyTo, undefined);
+  assert.ok(!store.sentMail.at(-1).html.includes('buladmin.eu'));
+
+  // Фирма, която вече е записала запазения имейл: той не излиза в данните ѝ, а отговорът отива на изпращащия.
+  const old = await run({ email: 'call@bulmail.eu' });
+  assert.equal((await old.call('GET', '/api/data', { as: 'admin@x.bg' })).data.company.email, '');
+  const d0 = await old.call('POST', '/api/documents', { as: 'admin@x.bg', body: { docType: 'Оферта', companyId: 'CO-1', lines: LINES } });
+  await old.call('POST', `/api/documents/${d0.data.id}/issue`, { as: 'admin@x.bg' });
+  assert.equal((await old.call('POST', `/api/documents/${d0.data.id}/send`, { as: 'admin@x.bg', body: { to: 'k@firma.bg', pdf: pdfBase64 } })).status, 200);
+  assert.equal(old.store.sentMail.at(-1).replyTo, 'admin@x.bg');
+  assert.ok(!old.store.sentMail.at(-1).html.includes('call@bulmail.eu'));
+  assert.equal((await old.call('PUT', '/api/org/settings', { as: 'admin@x.bg', body: { ...COMPANY, email: 'call@bulmail.eu' } })).status, 422, 'не може да се запази отново');
 
   const partner = await run({ mailPartner: 'Да' });
   const d2 = await partner.call('POST', '/api/documents', { as: 'admin@x.bg', body: { docType: 'Оферта', companyId: 'CO-1', lines: LINES } });

@@ -8,8 +8,8 @@
 //    пълномощно за НАП и НОИ.
 // Протоколите на органите, договорите и пълномощните са с място за подпис. Счетоводните документи са без
 // подпис и печат: те не са задължителни реквизити по Закона за счетоводството.
-import { addressLine, amountWords, field, formatDate, h, money, round2, selectField, today, toast } from './core.js?v=11a55ef1d2';
-import { checkbox, declarant, download, grid, lines, required, signableDialog as formDialog, signerFields, textarea } from './letters.js?v=11a55ef1d2';
+import { addressLine, amountWords, field, formatDate, h, money, round2, selectField, today, toast } from './core.js?v=c29e376e6e';
+import { checkbox, declarant, download, grid, lines, required, signableDialog as formDialog, signerFields, textarea } from './letters.js?v=c29e376e6e';
 
 const year = () => String(Number(today().slice(0, 4)) - 1);
 const companyOptions = (env, empty = 'Изберете контрагент…') => [['', empty], ...[...env.companies].sort((a, b) => a.name.localeCompare(b.name, 'bg')).map((c) => [c.id, c.name])];

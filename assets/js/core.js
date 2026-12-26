@@ -272,24 +272,6 @@ export function formDialog({ title, fields, submitLabel = 'Запазете', on
 }
 
 // Еднократен линк, който администраторът изпраща сам, когато имейлите са изключени.
-export function linkBox(link, note) {
-  const input = h('input', { type: 'text', value: link, readonly: true, 'aria-label': 'Еднократен линк' });
-  const copy = h('button', {
-    class: 'btn btn--small', type: 'button',
-    onclick: async () => {
-      input.select();
-      try {
-        await navigator.clipboard.writeText(link);
-        copy.textContent = 'Копирано';
-      } catch { /* текстът остава маркиран за ръчно копиране */ }
-    },
-  }, 'Копирайте');
-  return h('div', { class: 'alert alert--ok link-box', role: 'status' },
-    h('p', {}, note),
-    h('div', { class: 'link-box__row' }, input, copy),
-    h('p', { class: 'small' }, 'Линкът е валиден 72 часа и се показва само сега. Изпратете го лично на човека.'));
-}
-
 export const emptyState = (iconName, title, text, action) => h('div', { class: 'empty' },
   h('span', { class: 'empty__icon' }, icon(iconName, 26)),
   h('h3', {}, title),

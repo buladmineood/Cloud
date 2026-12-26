@@ -2187,7 +2187,7 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     if (method === 'GET' && path === '/api/me') return me(request);
     if (method === 'GET' && (m = path.match(/^\/api\/auth\/(\w+)\/start$/)) && isProvider(m[1], env)) return authStart(m[1], url.searchParams.get('silent') === '1');
     if (method === 'GET' && (m = path.match(/^\/api\/auth\/(\w+)\/callback$/)) && isProvider(m[1], env)) return authCallback(request, m[1], url);
-    if (method === 'POST' && path === '/api/auth/logout') return json({ ok: true }, 200, { 'set-cookie': cookieHeader(SESSION_COOKIE, '', 0) });
+    if (method === 'POST' && path === '/api/auth/logout') return json({ ok: true, next: env.BULADMIN_ID_ORIGIN ? `${env.BULADMIN_ID_ORIGIN}/izhod/?ot=cloud` : '/' }, 200, { 'set-cookie': cookieHeader(SESSION_COOKIE, '', 0) });
 
     if (method === 'PATCH' && path === '/api/account') return updateOwnProfile(request);
     if (method === 'GET' && path === '/api/orgs/options') return registrationOptions(request);

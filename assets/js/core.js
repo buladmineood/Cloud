@@ -333,11 +333,22 @@ function mobileSwitcher(switcher) {
   return copy;
 }
 
+// Автоматичният вход от id.buladmin.eu. Знакът „buladmin_vlyazal“ само казва, че там някой е влязъл.
+// Който е излязъл от Cloud, не влиза пак сам, докато не влезе веднъж по свое желание.
+const NO_AUTO = 'bc-no-auto-login';
+export const autoLogin = {
+  wanted: () => /(?:^|;\s*)buladmin_vlyazal=1(?:;|$)/.test(document.cookie) && !localStorage.getItem(NO_AUTO),
+  off: () => localStorage.setItem(NO_AUTO, '1'),
+  on: () => localStorage.removeItem(NO_AUTO),
+};
+
 export function mountShell({ user, detail, nav, switcher }) {
+  autoLogin.on();
   const main = h('main', { class: 'app__main', id: 'main', tabindex: '-1' });
   const navList = h('ul', { class: 'app__nav-list' });
   const logout = async () => {
     await api('/auth/logout', { method: 'POST' }).catch(() => {});
+    autoLogin.off();
     location.href = '/';
   };
   const brand = () => h('a', { class: 'brand brand--light', href: '#/' },

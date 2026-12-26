@@ -34,8 +34,8 @@ const LINK_TTL_MS = 72 * 3600 * 1000;
 const RESET_TTL_MS = 3600 * 1000;
 const VERIFY_TTL_MS = 7 * 24 * 3600 * 1000;
 const MAIL_THROTTLE_MS = 5 * 60 * 1000;
-const PROVIDER_COLUMN = { google: 'googleId', microsoft: 'microsoftId' };
-const PROVIDER_NAME = { google: 'Google', microsoft: 'Microsoft' };
+const PROVIDER_COLUMN = { google: 'googleId', microsoft: 'microsoftId', buladmin: 'buladminId' };
+const PROVIDER_NAME = { google: 'Google', microsoft: 'Microsoft', buladmin: 'общия вход на БУЛАДМИН' };
 export const ROLES = ['Администратор', 'Потребител', 'Наблюдател'];
 const ADMIN = 'Администратор';
 const VIEWER = 'Наблюдател';
@@ -103,9 +103,10 @@ const publicUser = (u) => ({
   isActive: u.isActive,
   jobTitle: u.jobTitle || '',
   platformRole: u.platformRole || '',
-  pendingSetup: !u.passwordHash && !u.googleId && !u.microsoftId && !u.kepId,
+  pendingSetup: !u.passwordHash && !u.googleId && !u.microsoftId && !u.buladminId && !u.kepId,
   google: !!u.googleId,
   microsoft: !!u.microsoftId,
+  buladmin: !!u.buladminId,
   emailVerified: !u.verifyTokenHash || !!u.emailVerifiedAt,
   lastLoginAt: u.lastLoginAt || '',
   createdAt: u.createdAt || '',
@@ -408,16 +409,16 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     return record;
   }
 
-  // --- Вход с Google и Microsoft ---
+  // --- Вход с Google, Microsoft и общия вход на БУЛАДМИН ---
 
-  async function flowStart(provider, link) {
-    const { flow, url } = await beginLogin(env, provider);
-    const token = await signToken({ ...flow, link }, env.SESSION_SECRET, FLOW_TTL, now().getTime());
+  async function flowStart(provider, link, silent = false) {
+    const { flow, url } = await beginLogin(env, provider, { silent, linking: !!link });
+    const token = await signToken({ ...flow, link, silent }, env.SESSION_SECRET, FLOW_TTL, now().getTime());
     return { url, cookie: cookieHeader(FLOW_COOKIE, token, FLOW_TTL) };
   }
 
-  async function authStart(provider) {
-    const { url, cookie } = await flowStart(provider);
+  async function authStart(provider, silent) {
+    const { url, cookie } = await flowStart(provider, undefined, provider === 'buladmin' && silent);
     return redirect(url, [cookie]);
   }
 
@@ -430,8 +431,8 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
 
   async function unlink(request, provider) {
     const user = await requireUser(request);
-    const other = provider === 'google' ? 'microsoftId' : 'googleId';
-    if (!user.passwordHash && !user[other]) {
+    const others = Object.entries(PROVIDER_COLUMN).filter(([name]) => name !== provider && isProvider(name, env));
+    if (!user.passwordHash && !others.some(([, column]) => user[column])) {
       throw new HttpError(409, 'Това е единственият Ви начин за вход. Първо задайте парола или свържете друг акаунт.');
     }
     await store.update('users', user.id, { [PROVIDER_COLUMN[provider]]: '' });
@@ -439,15 +440,15 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     return json({ ok: true });
   }
 
-  // Имейл, доказан от доставчика: потвърден имейл в Google или служебен акаунт в Microsoft 365 на БУЛАДМИН.
+  // Имейл, доказан от доставчика: потвърден имейл в Google или в общия вход, или служебен акаунт в Microsoft 365 на БУЛАДМИН.
   // Имейлът от Microsoft акаунт в друга организация се приема, но трябва да се потвърди с линк.
   function provenEmail(provider, identity) {
-    if (provider === 'google') return { email: identity.email.toLowerCase(), proven: !!identity.email };
+    if (provider !== 'microsoft') return { email: identity.email.toLowerCase(), proven: !!identity.email };
     const email = String(identity.email || identity.upn || '').toLowerCase();
     return { email, proven: identity.tid === env.GRAPH_TENANT_ID && !!email };
   }
 
-  async function findOrCreateUser(provider, identity) {
+  async function findOrCreateUser(provider, identity, silent) {
     const column = PROVIDER_COLUMN[provider];
     const [linked] = await store.find('users', column, identity.sub);
     if (linked) return { user: linked };
@@ -457,12 +458,20 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     if (existing) {
       // Съществуващ профил се свързва само когато доставчикът доказва, че имейлът е на този човек.
       if (!proven || existing[column]) return { error: 'exists' };
+      // Администратор на БУЛАДМИН свързва общия вход сам, от „Профил“: имейлът не стига за такъв достъп.
+      if (provider === 'buladmin' && existing.platformRole) return { error: 'admin' };
       const patch = { [column]: identity.sub };
-      if (needsVerification(existing)) Object.assign(patch, { emailVerifiedAt: nowIso(), verifyTokenHash: '', verifyExpires: '' });
+      if (needsVerification(existing)) {
+        Object.assign(patch, { emailVerifiedAt: nowIso(), verifyTokenHash: '', verifyExpires: '' });
+        // Паролата е сложена, преди имейлът да е доказан, може би от друг човек. Собственикът му започва без нея.
+        if (provider === 'buladmin') Object.assign(patch, { passwordHash: '', sessionVersion: String(Number(existing.sessionVersion || 0) + 1) });
+      }
       await store.update('users', existing.id, patch);
       await audit({ user: existing }, 'users', existing.id, `Свързан вход с ${PROVIDER_NAME[provider]}`);
       return { user: { ...existing, ...patch } };
     }
+    // Влезлият сам от id не е искал профил в Cloud: първо избира.
+    if (silent) return { error: 'new' };
     const user = {
       id: email,
       fullName: identity.name || [identity.firstName, identity.lastName].filter(Boolean).join(' ') || email,
@@ -481,8 +490,9 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
 
   async function authCallback(request, provider, url) {
     const clearFlow = cookieHeader(FLOW_COOKIE, '', 0);
-    const failed = (code = 'login') => redirect(`/?error=${code}`, [clearFlow]);
     const flow = await verifyToken(readCookie(request, FLOW_COOKIE), env.SESSION_SECRET, now().getTime());
+    // Тихият вход не е поискан от човека, затова не показва грешка, а само формата за вход.
+    const failed = (code = 'login') => redirect(flow?.silent ? `/?sso=${code === 'new' ? 'new' : 'none'}` : `/?error=${code}`, [clearFlow]);
     const state = url.searchParams.get('state');
     const code = url.searchParams.get('code');
     if (!flow || flow.provider !== provider || !code || !safeEqual(state, flow.state)) return failed();
@@ -505,7 +515,7 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
       return redirect('/app.html?linked=ok#/me', [clearFlow]);
     }
 
-    const { user, error } = await findOrCreateUser(provider, identity);
+    const { user, error } = await findOrCreateUser(provider, identity, flow.silent);
     if (error) return failed(error);
     if (user.isActive !== 'Да') return failed('inactive');
     await store.update('users', user.id, { lastLoginAt: nowIso() });
@@ -697,7 +707,7 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
       authenticated: true,
       needsEmailVerification: needsVerification(user),
       user: publicUser(user),
-      security: { password: !!user.passwordHash, google: !!user.googleId, microsoft: !!user.microsoftId, kep: user.kepId ? parseJson(user.kepInfo, {}) : null },
+      security: { password: !!user.passwordHash, google: !!user.googleId, microsoft: !!user.microsoftId, ...(isProvider('buladmin', env) && { buladmin: !!user.buladminId }), kep: user.kepId ? parseJson(user.kepInfo, {}) : null },
       orgs: memberships.map(({ member, org }) => ({
         id: org.id, name: org.name, role: member.role, status: paymentDue(org, today()) ? 'Чака плащане' : org.orgStatus, plan: effectivePlan(org, plans, today()).name, dbStatus: org.dbStatus || 'Готова',
       })),
@@ -1912,7 +1922,7 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
       user = { id: email, fullName: fullName || email, isActive: 'Да', sessionVersion: '0', failedLogins: '0', createdAt: nowIso() };
       await store.create('users', user);
       link = await issueSetupLink(email);
-    } else if (!user.passwordHash && !user.googleId && !user.microsoftId) {
+    } else if (!user.passwordHash && !user.googleId && !user.microsoftId && !user.buladminId) {
       link = await issueSetupLink(email);
     }
     if (existingMember) await store.update('members', existingMember.id, { role, isActive: 'Да', invitedBy: ctx.user.id });
@@ -2420,8 +2430,8 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     if (method === 'POST' && path === '/api/public/offer') return publicOffer(request);
     if (method === 'POST' && path === '/api/public/offer/decision') return offerDecision(request);
     if (method === 'GET' && path === '/api/me') return me(request);
-    if (method === 'GET' && (m = path.match(/^\/api\/auth\/(\w+)\/start$/)) && isProvider(m[1])) return authStart(m[1]);
-    if (method === 'GET' && (m = path.match(/^\/api\/auth\/(\w+)\/callback$/)) && isProvider(m[1])) return authCallback(request, m[1], url);
+    if (method === 'GET' && (m = path.match(/^\/api\/auth\/(\w+)\/start$/)) && isProvider(m[1], env)) return authStart(m[1], url.searchParams.get('silent') === '1');
+    if (method === 'GET' && (m = path.match(/^\/api\/auth\/(\w+)\/callback$/)) && isProvider(m[1], env)) return authCallback(request, m[1], url);
     // Всичко, което проверява пароли, кодове или линкове, минава през ограничението на опитите.
     if (method === 'POST' && /^\/api\/auth\/(login|signup|set-password|forgot|verify-email|resend-verification)$/.test(path)) {
       await rateLimit(request, path.split('/').pop());
@@ -2435,8 +2445,8 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     if (method === 'POST' && path === '/api/auth/logout') return json({ ok: true }, 200, { 'set-cookie': cookieHeader(SESSION_COOKIE, '', 0) });
     if (method === 'POST' && path === '/api/account/password') return changePassword(request);
     if (method === 'PATCH' && path === '/api/account') return updateOwnProfile(request);
-    if (method === 'POST' && (m = path.match(/^\/api\/account\/link\/(\w+)$/)) && isProvider(m[1])) return linkStart(request, m[1]);
-    if (method === 'POST' && (m = path.match(/^\/api\/account\/unlink\/(\w+)$/)) && isProvider(m[1])) return unlink(request, m[1]);
+    if (method === 'POST' && (m = path.match(/^\/api\/account\/link\/(\w+)$/)) && isProvider(m[1], env)) return linkStart(request, m[1]);
+    if (method === 'POST' && (m = path.match(/^\/api\/account\/unlink\/(\w+)$/)) && isProvider(m[1], env)) return unlink(request, m[1]);
 
     if (method === 'GET' && path === '/api/orgs/options') return registrationOptions(request);
     if (method === 'POST' && (m = path.match(/^\/api\/orgs\/([\w-]{1,40})\/provision$/))) return provisionRequest(request, m[1]);

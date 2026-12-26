@@ -1,6 +1,6 @@
-import { api, h, showError, showFieldErrors } from './core.js?v=c29e376e6e';
+import { api, autoLogin, h, showError, showFieldErrors } from './core.js?v=b7547f10ea';
 
-import { loginWithKep } from './kep.js?v=c29e376e6e';
+import { loginWithKep } from './kep.js?v=b7547f10ea';
 
 const form = document.getElementById('login-form');
 const alert = document.getElementById('form-alert');
@@ -12,9 +12,12 @@ let signup = false;
 const MESSAGES = {
   login: 'Входът не успя. Опитайте отново.',
   exists: 'Вече има профил с този имейл. Влезте с паролата си или с Google и после свържете Microsoft от „Профил“.',
+  admin: 'Профилът Ви е на администратор. Влезте както досега и свържете общия вход от „Моят профил“.',
   inactive: 'Профилът Ви е блокиран. Свържете се с БУЛАДМИН.',
 };
-const error = new URLSearchParams(location.search).get('error');
+const params = new URLSearchParams(location.search);
+const error = params.get('error');
+if (params.get('sso') === 'new') document.getElementById('sso-new').hidden = false;
 if (error) {
   const box = document.getElementById('login-error');
   box.textContent = MESSAGES[error] || MESSAGES.login;
@@ -104,4 +107,6 @@ forgotButton.addEventListener('click', async () => {
 // Вече влязъл потребител отива директно в системата.
 api('/me').then((me) => {
   if (me.authenticated) location.replace('/app.html');
+  // Влезлият в id.buladmin.eu влиза и тук. Връщането с ?sso= спира втори опит.
+  else if (!params.has('sso') && !error && location.hash !== '#signup' && autoLogin.wanted()) location.replace('/api/auth/buladmin/start?silent=1');
 }).catch(() => { /* формата остава видима */ });

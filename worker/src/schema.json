@@ -96,6 +96,7 @@
       { "name": "verifyExpires", "label": "Потвърждението изтича", "kind": "text" },
       { "name": "googleId", "label": "Свързан Google", "kind": "text", "indexed": true },
       { "name": "microsoftId", "label": "Свързан Microsoft", "kind": "text", "indexed": true },
+      { "name": "buladminId", "label": "Свързан общ вход", "kind": "text", "indexed": true },
       { "name": "kepId", "label": "Свързан КЕП (HMAC на идентификатора)", "kind": "text", "indexed": true },
       { "name": "kepInfo", "label": "Свързан КЕП: данни", "kind": "text" },
       { "name": "lastLoginAt", "label": "Последен вход", "kind": "date" },

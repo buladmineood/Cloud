@@ -1,13 +1,13 @@
 import {
-  addressLine, api, confirmDialog, downloadCsv, emptyState, fatal, field, formatDate, formatTime, formDialog, formValues, h, icon, linkBox,
+  addressLine, api, autoLogin, confirmDialog, downloadCsv, emptyState, fatal, field, formatDate, formatTime, formDialog, formValues, h, icon, linkBox,
   money, mountShell, norm, num, pageHead, parseNum, pill, round2, selectField, setOrg, showError, showFieldErrors, timeAgo, toast, today,
-} from './core.js?v=c29e376e6e';
-import { buildPdf, saveFile } from './pdf.js?v=c29e376e6e';
-import { FORM_GROUPS } from './forms.js?v=c29e376e6e';
-import { eikLookup } from './lookup.js?v=c29e376e6e';
-import { linkKep, reportView, signedName, signedToast, signPdf } from './kep.js?v=c29e376e6e';
-import { balanceConfirmation, cashOrder, handoverProtocol, paymentReminder, ZOP_DOCS, ZOP_NOTE, zopDocument } from './letters.js?v=c29e376e6e';
-import { DEFAULT_COUNTRY, placeAutocomplete } from './places.js?v=c29e376e6e';
+} from './core.js?v=b7547f10ea';
+import { buildPdf, saveFile } from './pdf.js?v=b7547f10ea';
+import { FORM_GROUPS } from './forms.js?v=b7547f10ea';
+import { eikLookup } from './lookup.js?v=b7547f10ea';
+import { linkKep, reportView, signedName, signedToast, signPdf } from './kep.js?v=b7547f10ea';
+import { balanceConfirmation, cashOrder, handoverProtocol, paymentReminder, ZOP_DOCS, ZOP_NOTE, zopDocument } from './letters.js?v=b7547f10ea';
+import { DEFAULT_COUNTRY, placeAutocomplete } from './places.js?v=b7547f10ea';
 
 let shell;
 let main;
@@ -1429,7 +1429,7 @@ function viewForms(query) {
 
 // --- Профил ---
 
-const PROVIDERS = { google: 'Google', microsoft: 'Microsoft' };
+const PROVIDERS = { buladmin: 'Общ вход на БУЛАДМИН', google: 'Google', microsoft: 'Microsoft' };
 function viewMe() {
   const status = new URLSearchParams(location.search).get('linked');
   if (status) history.replaceState(null, '', `${location.pathname}${location.hash}`);
@@ -1508,11 +1508,11 @@ function viewMe() {
         h('a', { class: 'btn btn--ghost btn--small', href: '#/new-org' }, icon('plus', 16), 'Регистрирайте нова фирма'))),
     h('div', { class: 'grid-2' },
       h('section', { class: 'card stack' },
-        h('h2', {}, 'Вход с Google и Microsoft'),
+        h('h2', {}, 'Свързани акаунти'),
         h('p', { class: 'small muted' }, 'Свържете акаунт, за да влизате с него, без парола.'),
         status && h('div', { class: `alert ${status === 'ok' ? 'alert--ok' : 'alert--error'}`, role: 'status' },
           status === 'ok' ? 'Акаунтът е свързан.' : 'Този акаунт вече е свързан с друг потребител.'),
-        h('ul', { class: 'linked-list' }, providerRow('google'), providerRow('microsoft')),
+        h('ul', { class: 'linked-list' }, Object.keys(PROVIDERS).filter((name) => name in me.security).map(providerRow)),
         linkAlert),
       h('section', { class: 'card' }, h('h2', { style: 'margin-bottom:16px' }, me.security.password ? 'Смяна на парола' : 'Парола за вход'), form)),
     kepCard());
@@ -1605,7 +1605,7 @@ function viewUsers() {
         h('td', { 'data-label': 'Име' }, h('span', { class: `dot ${u.isActive === 'Да' ? (u.pendingSetup ? 'dot--wait' : 'dot--on') : 'dot--off'}` }), h('strong', {}, u.name), u.jobTitle && h('div', { class: 'small muted' }, u.jobTitle)),
         h('td', { 'data-label': 'Имейл' }, u.email),
         h('td', { 'data-label': 'Роля' }, u.role, u.isActive !== 'Да' && h('div', { class: 'small text-error' }, 'без достъп')),
-        h('td', { 'data-label': 'Вход' }, [u.pendingSetup ? null : u.google || u.microsoft ? null : 'парола', u.google && 'Google', u.microsoft && 'Microsoft'].filter(Boolean).join(', ') || h('span', { class: 'muted' }, 'чака първи вход')),
+        h('td', { 'data-label': 'Вход' }, [u.pendingSetup ? null : u.google || u.microsoft || u.buladmin ? null : 'парола', u.buladmin && 'общ вход', u.google && 'Google', u.microsoft && 'Microsoft'].filter(Boolean).join(', ') || h('span', { class: 'muted' }, 'чака първи вход')),
         h('td', { 'data-label': 'Последен вход' }, u.lastLoginAt ? timeAgo(u.lastLoginAt) : '—'),
         h('td', { class: 'td-actions' }, u.email !== me.user.email && h('div', { class: 'row-tight' },
           h('button', { class: 'btn btn--ghost btn--small', type: 'button', onclick: () => edit(u) }, 'Роля'),
@@ -2141,7 +2141,7 @@ async function viewPlatformUsers(query) {
         h('td', { 'data-label': 'Име' }, h('strong', {}, u.name), h('div', { class: 'small muted' }, u.email),
           u.platformRole && h('span', { class: 'tag' }, 'БУЛАДМИН'), !u.emailVerified && h('div', { class: 'small text-error' }, 'непотвърден имейл')),
         h('td', { 'data-label': 'Организации' }, u.orgs.map((id) => h('a', { href: `#/platform/orgs/${id}`, class: 'tag' }, orgName(id)))),
-        h('td', { 'data-label': 'Вход' }, [u.pendingSetup ? 'чака първи вход' : null, u.google && 'Google', u.microsoft && 'Microsoft'].filter(Boolean).join(', ') || 'парола',
+        h('td', { 'data-label': 'Вход' }, [u.pendingSetup ? 'чака първи вход' : null, u.buladmin && 'общ вход', u.google && 'Google', u.microsoft && 'Microsoft'].filter(Boolean).join(', ') || 'парола',
           u.lastLoginAt && h('div', { class: 'small muted' }, timeAgo(u.lastLoginAt))),
         h('td', { 'data-label': 'Регистриран', class: 'nowrap' }, formatDate(u.createdAt)),
         h('td', { class: 'td-actions' }, u.email !== me.user.email && h('div', { class: 'row-tight' },
@@ -2344,7 +2344,7 @@ function verifyScreen() {
             } catch (err) { showError(alert, err.message); }
           },
         }, 'Изпратете нов линк'),
-        h('button', { class: 'btn btn--ghost', type: 'button', onclick: async () => { await api('/auth/logout', { method: 'POST' }).catch(() => {}); location.href = '/'; } }, 'Изход'))))));
+        h('button', { class: 'btn btn--ghost', type: 'button', onclick: async () => { await api('/auth/logout', { method: 'POST' }).catch(() => {}); autoLogin.off(); location.href = '/'; } }, 'Изход'))))));
 }
 
 async function init() {

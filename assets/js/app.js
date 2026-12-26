@@ -1,13 +1,13 @@
 import {
-  addressLine, api, autoLogin, confirmDialog, downloadCsv, emptyState, fatal, field, formatDate, formatTime, formDialog, formValues, h, icon, linkBox,
+  addressLine, api, confirmDialog, downloadCsv, emptyState, fatal, field, formatDate, formatTime, formDialog, formValues, h, icon,
   money, mountShell, norm, num, pageHead, parseNum, pill, round2, selectField, setOrg, showError, showFieldErrors, timeAgo, toast, today,
-} from './core.js?v=b7547f10ea';
-import { buildPdf, saveFile } from './pdf.js?v=b7547f10ea';
-import { FORM_GROUPS } from './forms.js?v=b7547f10ea';
-import { eikLookup } from './lookup.js?v=b7547f10ea';
-import { linkKep, reportView, signedName, signedToast, signPdf } from './kep.js?v=b7547f10ea';
-import { balanceConfirmation, cashOrder, handoverProtocol, paymentReminder, ZOP_DOCS, ZOP_NOTE, zopDocument } from './letters.js?v=b7547f10ea';
-import { DEFAULT_COUNTRY, placeAutocomplete } from './places.js?v=b7547f10ea';
+} from './core.js?v=371dc26772';
+import { buildPdf, saveFile } from './pdf.js?v=371dc26772';
+import { FORM_GROUPS } from './forms.js?v=371dc26772';
+import { eikLookup } from './lookup.js?v=371dc26772';
+import { linkKep, reportView, signedName, signedToast, signPdf } from './kep.js?v=371dc26772';
+import { balanceConfirmation, cashOrder, handoverProtocol, paymentReminder, ZOP_DOCS, ZOP_NOTE, zopDocument } from './letters.js?v=371dc26772';
+import { DEFAULT_COUNTRY, placeAutocomplete } from './places.js?v=371dc26772';
 
 let shell;
 let main;
@@ -1429,52 +1429,7 @@ function viewForms(query) {
 
 // --- Профил ---
 
-const PROVIDERS = { buladmin: 'Общ вход на БУЛАДМИН', google: 'Google', microsoft: 'Microsoft' };
 function viewMe() {
-  const status = new URLSearchParams(location.search).get('linked');
-  if (status) history.replaceState(null, '', `${location.pathname}${location.hash}`);
-  const linkAlert = h('div', { 'aria-live': 'polite' });
-  const providerRow = (provider) => {
-    const linked = me.security[provider];
-    return h('li', { class: 'row row--between' },
-      h('span', {}, h('strong', {}, PROVIDERS[provider]), ' ', h('span', { class: 'muted small' }, linked ? 'свързан' : 'не е свързан')),
-      h('button', {
-        class: 'btn btn--ghost btn--small', type: 'button',
-        onclick: async () => {
-          try {
-            if (linked) {
-              await api(`/account/unlink/${provider}`, { method: 'POST' });
-              me = await api('/me');
-              viewMe();
-            } else {
-              location.href = (await api(`/account/link/${provider}`, { method: 'POST' })).url;
-            }
-          } catch (err) {
-            showError(linkAlert, err.message);
-          }
-        },
-      }, linked ? 'Премахнете' : 'Свържете'));
-  };
-  const pwAlert = h('div', { 'aria-live': 'polite' });
-  const form = h('form', { class: 'form', novalidate: true },
-    me.security.password && field({ name: 'current', label: 'Текуща парола', type: 'password', autocomplete: 'current-password', maxlength: 128 }),
-    field({ name: 'password', label: 'Нова парола', hint: 'поне 10 знака', type: 'password', autocomplete: 'new-password', maxlength: 128 }),
-    pwAlert,
-    h('div', {}, h('button', { class: 'btn', type: 'submit' }, me.security.password ? 'Сменете паролата' : 'Задайте парола')));
-  form.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    pwAlert.replaceChildren();
-    try {
-      await api('/account/password', { method: 'POST', body: formValues(form) });
-      showFieldErrors(form, {});
-      me = await api('/me');
-      toast('Паролата е запазена.');
-      viewMe();
-    } catch (err) {
-      showFieldErrors(form, err.fields);
-      showError(pwAlert, err.message);
-    }
-  });
   const nameAlert = h('div', { 'aria-live': 'polite' });
   const nameForm = h('form', { class: 'form', novalidate: true },
     field({ name: 'fullName', label: 'Име и фамилия', value: me.user.name, maxlength: 120 }),
@@ -1508,14 +1463,12 @@ function viewMe() {
         h('a', { class: 'btn btn--ghost btn--small', href: '#/new-org' }, icon('plus', 16), 'Регистрирайте нова фирма'))),
     h('div', { class: 'grid-2' },
       h('section', { class: 'card stack' },
-        h('h2', {}, 'Свързани акаунти'),
-        h('p', { class: 'small muted' }, 'Свържете акаунт, за да влизате с него, без парола.'),
-        status && h('div', { class: `alert ${status === 'ok' ? 'alert--ok' : 'alert--error'}`, role: 'status' },
-          status === 'ok' ? 'Акаунтът е свързан.' : 'Този акаунт вече е свързан с друг потребител.'),
-        h('ul', { class: 'linked-list' }, Object.keys(PROVIDERS).filter((name) => name in me.security).map(providerRow)),
-        linkAlert),
-      h('section', { class: 'card' }, h('h2', { style: 'margin-bottom:16px' }, me.security.password ? 'Смяна на парола' : 'Парола за вход'), form)),
-    kepCard());
+        h('h2', {}, 'Вход и сигурност'),
+        me.security.buladmin
+          ? h('p', { class: 'small' }, 'Влизате с профила си в БУЛАДМИН. Имейлът, паролата, начините за вход и кодът от телефона се управляват там.')
+          : h('p', { class: 'small' }, `Още не сте влизали с БУЛАДМИН. Отворете профил там с имейл ${me.user.email} и при следващия вход изберете „Вход с БУЛАДМИН“.`),
+        h('div', {}, h('a', { class: 'btn btn--ghost btn--small', href: 'https://id.buladmin.eu/profil/' }, 'Отворете профила си в БУЛАДМИН'))),
+      kepCard()));
 }
 
 // Вход с КЕП: сертификатът се свързва с профила веднъж (с подпис през BISS), после се влиза само с него.
@@ -1553,14 +1506,15 @@ function kepCard() {
 
 // --- Членове на организацията (администратор) ---
 
-function showDelivery(result, note) {
-  if (result.emailed || !result.link) {
-    toast(result.emailed ? `Изпратихме имейл до ${result.to}.` : 'Добавен. Ще види организацията при следващия вход.');
-    return;
-  }
-  main.querySelector('#delivery')?.replaceChildren(linkBox(result.link, note));
+function showDelivery(result) {
+  if (result.emailed) return toast(`Изпратихме имейл до ${result.to}.`);
+  if (!result.first) return toast('Добавен. Ще види организацията при следващия вход.');
+  main.querySelector('#delivery')?.replaceChildren(h('div', { class: 'alert alert--warn', role: 'status' },
+    `Добавен е, но имейлът не е изпратен. Кажете му да влезе на cloud.buladmin.eu с профил в БУЛАДМИН с имейл ${result.to}.`));
   window.scrollTo(0, 0);
 }
+
+const LOGIN_WAYS = (u) => [u.buladmin && 'БУЛАДМИН', u.kep && 'КЕП'].filter(Boolean).join(', ');
 
 const ROLE_HELP = () => h('ul', { class: 'bullets small muted' },
   h('li', {}, 'Администратор: всичко, включително хора, настройки, лого, изтриване и анулиране на фактури.'),
@@ -1576,14 +1530,14 @@ function viewUsers() {
         field({ name: 'email', label: 'Имейл', type: 'email', required: true, maxlength: 200 }),
         field({ name: 'fullName', label: 'Име и фамилия', hint: 'ако още няма профил', maxlength: 120 }),
         roleSelect('Потребител'), ROLE_HELP(),
-        h('p', { class: 'small muted' }, 'Ако човекът вече има профил в BulAdmin Cloud, организацията се появява в неговото меню. Иначе получава линк за парола и може да влиза и с Google или Microsoft.')],
+        h('p', { class: 'small muted' }, 'Ако човекът вече има профил в BulAdmin Cloud, организацията се появява в неговото меню. Иначе получава покана и влиза с профил в БУЛАДМИН, който е с този имейл.')],
       submitLabel: 'Поканете',
       onSubmit: (body) => api('/org/members', { method: 'POST', body }),
     });
     if (!result) return;
     await refresh();
     viewUsers();
-    showDelivery(result, 'Имейлите са изключени. Изпратете този линк на новия потребител лично:');
+    showDelivery(result);
   };
   const edit = async (u) => {
     const result = await formDialog({
@@ -1605,7 +1559,7 @@ function viewUsers() {
         h('td', { 'data-label': 'Име' }, h('span', { class: `dot ${u.isActive === 'Да' ? (u.pendingSetup ? 'dot--wait' : 'dot--on') : 'dot--off'}` }), h('strong', {}, u.name), u.jobTitle && h('div', { class: 'small muted' }, u.jobTitle)),
         h('td', { 'data-label': 'Имейл' }, u.email),
         h('td', { 'data-label': 'Роля' }, u.role, u.isActive !== 'Да' && h('div', { class: 'small text-error' }, 'без достъп')),
-        h('td', { 'data-label': 'Вход' }, [u.pendingSetup ? null : u.google || u.microsoft || u.buladmin ? null : 'парола', u.buladmin && 'общ вход', u.google && 'Google', u.microsoft && 'Microsoft'].filter(Boolean).join(', ') || h('span', { class: 'muted' }, 'чака първи вход')),
+        h('td', { 'data-label': 'Вход' }, LOGIN_WAYS(u) || h('span', { class: 'muted' }, 'чака първи вход с БУЛАДМИН')),
         h('td', { 'data-label': 'Последен вход' }, u.lastLoginAt ? timeAgo(u.lastLoginAt) : '—'),
         h('td', { class: 'td-actions' }, u.email !== me.user.email && h('div', { class: 'row-tight' },
           h('button', { class: 'btn btn--ghost btn--small', type: 'button', onclick: () => edit(u) }, 'Роля'),
@@ -2013,7 +1967,7 @@ async function viewPlatformOrg(id) {
       submitLabel: 'Добавете',
       onSubmit: (body) => api(`/platform/orgs/${id}/members`, { method: 'POST', body }),
     });
-    if (result) { await viewPlatformOrg(id); showDelivery(result, 'Изпратете този линк на човека лично:'); }
+    if (result) { await viewPlatformOrg(id); showDelivery(result); }
   };
   page(
     h('div', { id: 'delivery' }),
@@ -2139,19 +2093,12 @@ async function viewPlatformUsers(query) {
       h('thead', {}, h('tr', {}, ['Име', 'Организации', 'Вход', 'Регистриран', ''].map((t) => h('th', { scope: 'col' }, t)))),
       h('tbody', {}, rows.map((u) => h('tr', { class: u.isActive === 'Да' ? '' : 'is-muted' },
         h('td', { 'data-label': 'Име' }, h('strong', {}, u.name), h('div', { class: 'small muted' }, u.email),
-          u.platformRole && h('span', { class: 'tag' }, 'БУЛАДМИН'), !u.emailVerified && h('div', { class: 'small text-error' }, 'непотвърден имейл')),
+          u.platformRole && h('span', { class: 'tag' }, 'БУЛАДМИН')),
         h('td', { 'data-label': 'Организации' }, u.orgs.map((id) => h('a', { href: `#/platform/orgs/${id}`, class: 'tag' }, orgName(id)))),
-        h('td', { 'data-label': 'Вход' }, [u.pendingSetup ? 'чака първи вход' : null, u.buladmin && 'общ вход', u.google && 'Google', u.microsoft && 'Microsoft'].filter(Boolean).join(', ') || 'парола',
+        h('td', { 'data-label': 'Вход' }, LOGIN_WAYS(u) || 'чака първи вход с БУЛАДМИН',
           u.lastLoginAt && h('div', { class: 'small muted' }, timeAgo(u.lastLoginAt))),
         h('td', { 'data-label': 'Регистриран', class: 'nowrap' }, formatDate(u.createdAt)),
         h('td', { class: 'td-actions' }, u.email !== me.user.email && h('div', { class: 'row-tight' },
-          h('button', {
-            class: 'btn btn--ghost btn--small', type: 'button',
-            onclick: async () => {
-              const result = await act(() => api(`/platform/users/${encodeURIComponent(u.email)}/reset`, { method: 'POST' }));
-              if (result) { await viewPlatformUsers(query); showDelivery(result, `Линк за парола за ${u.name}:`); }
-            },
-          }, 'Линк за парола'),
           h('button', {
             class: 'btn btn--ghost btn--small', type: 'button',
             onclick: async () => {
@@ -2326,36 +2273,11 @@ function mount() {
   syncBadges();
 }
 
-// Профил с непотвърден имейл вижда само молба да го потвърди.
-function verifyScreen() {
-  const alert = h('div', { 'aria-live': 'polite' });
-  document.body.replaceChildren(h('main', { id: 'main' }, h('div', { class: 'wrap wrap--narrow section' },
-    h('section', { class: 'card stack' },
-      h('h1', {}, 'Потвърдете имейла си'),
-      h('p', {}, 'Изпратихме линк на ', h('strong', {}, me.user.email), '. Отворете го, за да започнете работа. Проверете и папката за нежелана поща.'),
-      alert,
-      h('div', { class: 'row' },
-        h('button', {
-          class: 'btn', type: 'button',
-          onclick: async () => {
-            try {
-              await api('/auth/resend-verification', { method: 'POST' });
-              alert.replaceChildren(h('div', { class: 'alert alert--ok', role: 'status' }, 'Изпратихме нов линк.'));
-            } catch (err) { showError(alert, err.message); }
-          },
-        }, 'Изпратете нов линк'),
-        h('button', { class: 'btn btn--ghost', type: 'button', onclick: async () => { await api('/auth/logout', { method: 'POST' }).catch(() => {}); autoLogin.off(); location.href = '/'; } }, 'Изход'))))));
-}
-
 async function init() {
   try {
     me = await api('/me');
     if (!me.authenticated) {
       location.replace('/');
-      return;
-    }
-    if (me.needsEmailVerification) {
-      verifyScreen();
       return;
     }
     meta = await api('/meta');

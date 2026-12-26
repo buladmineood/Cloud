@@ -1,44 +1,8 @@
-import { b64url, b64urlDecode, CLIENT_ASSERTION_TYPE, clientAssertion, randomToken, sha256 } from './crypto.js';
+import { b64url, b64urlDecode, randomToken, sha256 } from './crypto.js';
 
 const PROVIDERS = {
-  google: {
-    authUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
-    tokenUrl: 'https://oauth2.googleapis.com/token',
-    clientId: (env) => env.GOOGLE_CLIENT_ID,
-    clientAuth: async (env) => ({ client_secret: env.GOOGLE_CLIENT_SECRET }),
-    issuerOk: (c) => c.iss === 'https://accounts.google.com' || c.iss === 'accounts.google.com',
-    identity: (c) => ({
-      sub: `google:${c.sub}`,
-      provider: 'google',
-      email: c.email_verified ? c.email || '' : '',
-      name: c.name || '',
-      firstName: c.given_name || '',
-      lastName: c.family_name || '',
-    }),
-  },
-  microsoft: {
-    // "common" приема и служебни, и лични Microsoft акаунти.
-    authUrl: 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize',
-    tokenUrl: 'https://login.microsoftonline.com/common/oauth2/v2.0/token',
-    clientId: (env) => env.MS_CLIENT_ID,
-    clientAuth: async (env, nowMs) => ({
-      client_assertion_type: CLIENT_ASSERTION_TYPE,
-      client_assertion: await clientAssertion(env, PROVIDERS.microsoft.tokenUrl, nowMs),
-    }),
-    issuerOk: (c) => !!c.tid && c.iss === `https://login.microsoftonline.com/${c.tid}/v2.0`,
-    // Идентичността е tid+sub, никога имейл: имейлът в Microsoft акаунт може да се сменя и не е доказателство за притежание.
-    identity: (c) => ({
-      sub: `microsoft:${c.tid}:${c.sub}`,
-      provider: 'microsoft',
-      email: c.email || c.preferred_username || '',
-      name: c.name || '',
-      firstName: c.given_name || '',
-      lastName: c.family_name || '',
-      tid: c.tid,
-      upn: c.preferred_username || '',
-    }),
-  },
-  // Общият вход на БУЛАДМИН (id.buladmin.eu). Имейлът там винаги е потвърден.
+  // Общият вход на БУЛАДМИН (id.buladmin.eu). Освен с КЕП се влиза само през него.
+  // Имейлът там винаги е потвърден, а `otp` значи, че човекът е въвел и код от телефона си.
   buladmin: {
     enabled: (env) => !!(env.BULADMIN_ID_ORIGIN && env.BULADMIN_ID_SECRET),
     authUrl: (env) => `${env.BULADMIN_ID_ORIGIN}/oauth/authorize`,
@@ -51,8 +15,7 @@ const PROVIDERS = {
       provider: 'buladmin',
       email: c.email_verified ? c.email || '' : '',
       name: c.name || '',
-      firstName: '',
-      lastName: '',
+      mfa: Array.isArray(c.amr) && c.amr.includes('otp'),
     }),
   },
 };
@@ -63,8 +26,8 @@ const urlOf = (value, env) => (typeof value === 'function' ? value(env) : value)
 
 const redirectUri = (env, provider) => `${env.APP_ORIGIN}/api/auth/${provider}/callback`;
 
-// `silent`: влиза само ако човекът вече е влязъл в общия вход. Свързването винаги показва с кого.
-export async function beginLogin(env, provider, { silent = false, linking = false } = {}) {
+// `silent`: влиза само ако човекът вече е влязъл в общия вход.
+export async function beginLogin(env, provider, { silent = false } = {}) {
   const p = PROVIDERS[provider];
   const flow = { provider, state: randomToken(), nonce: randomToken(), verifier: randomToken(48) };
   const params = new URLSearchParams({
@@ -76,7 +39,7 @@ export async function beginLogin(env, provider, { silent = false, linking = fals
     nonce: flow.nonce,
     code_challenge: b64url(await sha256(flow.verifier)),
     code_challenge_method: 'S256',
-    prompt: provider !== 'buladmin' ? 'select_account' : silent ? 'none' : linking ? 'consent' : 'select_account',
+    prompt: silent ? 'none' : 'select_account',
   });
   return { flow, url: `${urlOf(p.authUrl, env)}?${params}` };
 }
@@ -92,7 +55,7 @@ function decodeClaims(idToken) {
 export async function completeLogin(env, provider, flow, code, fetchImpl, nowMs = Date.now()) {
   const p = PROVIDERS[provider];
   // Worker не стига до друг Worker в същия домейн през обикновен адрес, затова към id се минава по вътрешната връзка.
-  const send = provider === 'buladmin' && env.BULADMIN_ID ? (...args) => env.BULADMIN_ID.fetch(...args) : fetchImpl;
+  const send = env.BULADMIN_ID ? (...args) => env.BULADMIN_ID.fetch(...args) : fetchImpl;
   const res = await send(urlOf(p.tokenUrl, env), {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },

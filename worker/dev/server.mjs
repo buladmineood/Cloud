@@ -9,7 +9,7 @@ import { createApp, SESSION_COOKIE } from '../src/app.js';
 import { computeTotals } from '../src/documents.js';
 import { defaultChecklist } from '../src/procurement.js';
 import { EOP_FILE, importStep } from '../src/eop.js';
-import { b64url, sha256, signToken } from '../src/crypto.js';
+import { signToken } from '../src/crypto.js';
 import { MemoryStore } from '../src/store.js';
 
 const PORT = Number(process.env.PORT) || 8790;
@@ -25,7 +25,6 @@ const env = {
   BULADMIN_ID_ORIGIN: process.env.BULADMIN_ID_ORIGIN,
   BULADMIN_ID_SECRET: process.env.BULADMIN_ID_SECRET,
 };
-const DEV_SETUP_TOKEN = 'u.dev-setup';
 
 const at = (daysAgo) => new Date(Date.now() - daysAgo * 864e5).toISOString().replace(/\.\d+Z$/, 'Z');
 const day = (offset) => new Date(Date.now() + offset * 864e5).toISOString().slice(0, 10);
@@ -56,11 +55,6 @@ const seed = {
     { id: 'admin@buladmin.eu', fullName: 'Демо Администратор', role: 'Администратор', isActive: 'Да', jobTitle: 'Управител', sessionVersion: '0', createdAt: at(60) },
     { id: 'sales@buladmin.eu', fullName: 'Демо Търговец', role: 'Потребител', isActive: 'Да', jobTitle: 'Търговски представител', sessionVersion: '0', createdAt: at(40) },
     { id: 'viewer@buladmin.eu', fullName: 'Демо Наблюдател', role: 'Наблюдател', isActive: 'Да', jobTitle: 'Счетоводител', sessionVersion: '0', createdAt: at(20) },
-    // Вход с парола: отворете /set-password.html#t=u.dev-setup
-    {
-      id: 'nov@buladmin.eu', fullName: 'Нов Потребител', role: 'Потребител', isActive: 'Да', sessionVersion: '0', createdAt: at(1),
-      resetTokenHash: b64url(await sha256(DEV_SETUP_TOKEN)), resetExpires: new Date(Date.now() + 864e5).toISOString(),
-    },
   ],
   settings: [{ id: 'company', value: JSON.stringify(company), updatedAt: at(60), updatedBy: 'admin@buladmin.eu' }],
   companies: [
@@ -181,8 +175,8 @@ const MIME = {
 
 createServer(async (req, res) => {
   const url = new URL(req.url, ORIGIN);
-  if (url.pathname.startsWith('/api/auth/') && url.pathname.endsWith('/start') && !url.pathname.includes('/buladmin/')) {
-    // Бутоните за Google и Microsoft влизат като администратор.
+  if (url.pathname === '/api/auth/buladmin/start' && !env.BULADMIN_ID_ORIGIN) {
+    // Без локално пуснат id бутонът влиза като администратор.
     url.pathname = '/dev/login';
     url.searchParams.set('as', 'admin');
   }

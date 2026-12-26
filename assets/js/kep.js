@@ -2,8 +2,8 @@
 // BISS показва избора на сертификат и пита за ПИН; сървърът подписва заявките към BISS със сертификата
 // на услугата, проверява веригата до доставчик от националния списък, срока и отменянето (OCSP) и
 // сглобява CMS подписа. PDF-ът се подписва тук (PAdES, ETSI.CAdES.detached) и не се пази никъде.
-import { api, h, toast } from './core.js?v=b7547f10ea';
-import { pdfLibs } from './pdf.js?v=b7547f10ea';
+import { api, h, toast } from './core.js?v=371dc26772';
+import { pdfLibs } from './pdf.js?v=371dc26772';
 
 const SIG_BYTES = 16384; // място за CMS подписа в PDF (веригата + подписа)
 const PLACEHOLDER = 9999999999;

@@ -54,12 +54,6 @@ export function sofiaToUtc(value) {
   return new Date(asUtc - offset * 3600 * 1000).toISOString().replace(/\.\d+Z$/, 'Z');
 }
 
-export function passwordError(password) {
-  if (password.length < 10) return 'Паролата трябва да е поне 10 знака.';
-  if (password.length > 128) return 'Паролата трябва да е до 128 знака.';
-  return null;
-}
-
 // Приема и десетична запетая, както се пише на български.
 export function parseNumber(value) {
   if (typeof value === 'number') return Number.isFinite(value) ? value : NaN;

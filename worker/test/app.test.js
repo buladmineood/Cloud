@@ -1,12 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createApp, SESSION_COOKIE } from '../src/app.js';
-import { b64url, hashPassword, sha256, signToken } from '../src/crypto.js';
 import { computeTotals, nextNumber, validateLines } from '../src/documents.js';
 import { effectivePlan } from '../src/plans.js';
-import { MemoryStore } from '../src/store.js';
 
-import { COMPANY, env, LINES, ORIGIN, PNG, setup, siteOf } from './helpers.js';
+import { COMPANY, LINES, PNG, setup, siteOf, user } from './helpers.js';
 
 test('без сесия данните не са достъпни', async () => {
   const { call } = setup();
@@ -16,17 +13,16 @@ test('без сесия данните не са достъпни', async () => 
 
 test('междусайтова заявка за промяна се отказва', async () => {
   const { call } = setup();
-  const res = await call('POST', '/api/auth/login', { body: { email: 'a', password: 'b' }, headers: { origin: 'https://evil.example' } });
+  const res = await call('POST', '/api/auth/logout', { headers: { origin: 'https://evil.example' } });
   assert.equal(res.status, 403);
 });
 
-test('вход с парола, заключване след 5 грешни опита', async () => {
-  const { store, call } = setup();
-  await store.update('users', 'user@x.bg', { passwordHash: await hashPassword('correct horse battery', 'pepper') });
-  const ok = await call('POST', '/api/auth/login', { body: { email: 'USER@x.bg', password: 'correct horse battery' } });
-  assert.equal(ok.status, 200);
-  for (let i = 0; i < 5; i++) assert.equal((await call('POST', '/api/auth/login', { body: { email: 'user@x.bg', password: 'wrong' } })).status, 401);
-  assert.equal((await call('POST', '/api/auth/login', { body: { email: 'user@x.bg', password: 'correct horse battery' } })).status, 429);
+test('старите начини за вход ги няма', async () => {
+  const { call } = setup();
+  for (const path of ['auth/login', 'auth/signup', 'auth/set-password', 'auth/forgot', 'auth/verify-email', 'auth/resend-verification', 'account/password', 'account/link/google', 'account/unlink/google', 'platform/users/user%40x.bg/reset']) {
+    assert.equal((await call('POST', `/api/${path}`, { as: 'staff@buladmin.eu', body: {}, org: null })).status, 404, path);
+  }
+  for (const provider of ['google', 'microsoft']) assert.equal((await call('GET', `/api/auth/${provider}/start`)).status, 404, provider);
 });
 
 test('/api/me показва организациите на потребителя', async () => {
@@ -37,17 +33,15 @@ test('/api/me показва организациите на потребите�
 
 test('регистрация, нова организация на безплатния план, уведомление към БУЛАДМИН', async () => {
   const { store, call } = setup();
-  const signup = await call('POST', '/api/auth/signup', { body: { email: 'New@Firm.bg', fullName: 'Нов Човек', password: 'a long enough password' } });
-  assert.equal(signup.status, 201);
-  const cookie = signup.headers.get('set-cookie').split(';')[0];
-  const org = await call('POST', '/api/orgs', { body: { name: 'Нова фирма ЕООД', eik: '200000003' }, headers: { cookie }, org: null });
+  await store.create('users', user('new@firm.bg'));
+  const org = await call('POST', '/api/orgs', { body: { name: 'Нова фирма ЕООД', eik: '200000003' }, as: 'new@firm.bg', org: null });
   assert.equal(org.status, 422, 'ЕИК с грешна контролна сума се отказва');
-  const ok = await call('POST', '/api/orgs', { body: { name: 'Нова фирма ЕООД', eik: '202020204' }, headers: { cookie }, org: null });
+  const ok = await call('POST', '/api/orgs', { body: { name: 'Нова фирма ЕООД', eik: '202020204' }, as: 'new@firm.bg', org: null });
   assert.equal(ok.status, 201, JSON.stringify(ok.data));
   const [created] = await store.find('orgs', 'id', ok.data.id);
   assert.equal(created.planId, 'free');
   assert.equal((await store.find('members', 'id', `${ok.data.id}:new@firm.bg`))[0].role, 'Администратор');
-  const dup = await call('POST', '/api/orgs', { body: { name: 'Пак', eik: '202020204', planId: 'standard' }, headers: { cookie }, org: null });
+  const dup = await call('POST', '/api/orgs', { body: { name: 'Пак', eik: '202020204', planId: 'standard' }, as: 'new@firm.bg', org: null });
   assert.equal(dup.status, 409);
 });
 
@@ -116,10 +110,9 @@ test('членове: покана, роли и последен админис�
   const { store, call } = setup();
   const invite = await call('POST', '/api/org/members', { as: 'admin@x.bg', body: { email: 'Nov@x.bg', fullName: 'Нов', role: 'Потребител' } });
   assert.equal(invite.status, 201);
-  assert.match(invite.data.link, /set-password\.html#t=u\./);
-  // Съществуващ потребител от друга организация се добавя без линк.
+  assert.deepEqual(invite.data, { emailed: false, to: 'nov@x.bg', first: true });
   const existing = await call('POST', '/api/org/members', { as: 'admin@x.bg', body: { email: 'other@y.bg', role: 'Наблюдател' } });
-  assert.equal(existing.data.link, undefined);
+  assert.equal(existing.status, 201);
   const me = await call('GET', '/api/me', { as: 'other@y.bg' });
   assert.deepEqual(me.data.orgs.map((o) => o.id).sort(), ['ORG-A', 'ORG-B']);
   assert.equal((await call('PATCH', '/api/org/members/admin%40x.bg', { as: 'admin@x.bg', body: { role: 'Потребител' } })).status, 409);
@@ -235,53 +228,6 @@ test('настройки на организацията: само админи�
   assert.equal((await call('PUT', '/api/org/settings', { as: 'admin@x.bg', body: { ...COMPANY, eik: '831641791' } })).status, 409);
   const ok = await call('PUT', '/api/org/settings', { as: 'admin@x.bg', body: { ...COMPANY, iban: 'BG80 BNBG 9661 1020 3456 78' } });
   assert.equal(ok.data.iban, 'BG80BNBG96611020345678');
-});
-
-test('Google вход създава нов потребител с потвърден имейл', async () => {
-  const { store } = setup();
-  const app = createApp({
-    env: { ...env, GOOGLE_CLIENT_ID: 'gid', GOOGLE_CLIENT_SECRET: 's' },
-    store,
-    fetchImpl: async () => new Response(JSON.stringify({
-      id_token: `x.${b64url(new TextEncoder().encode(JSON.stringify({
-        iss: 'https://accounts.google.com', aud: 'gid', exp: 9e9, nonce: 'n1', sub: 'g-9', email: 'nov@gmail.com', email_verified: true, name: 'Нов Човек',
-      })))}.y`,
-    })),
-  });
-  const flow = await signToken({ provider: 'google', state: 's1', nonce: 'n1', verifier: 'v' }, env.SESSION_SECRET, 600);
-  const res = await app(new Request(`${ORIGIN}/api/auth/google/callback?state=s1&code=c`, { headers: { cookie: `__Host-bc_oauth=${flow}` } }));
-  assert.equal(res.headers.get('location'), '/app.html');
-  const [created] = await store.find('users', 'id', 'nov@gmail.com');
-  assert.equal(created.googleId, 'google:g-9');
-  assert.ok(created.emailVerifiedAt);
-});
-
-test('Microsoft акаунт от чужд tenant не се свързва с чужд имейл', async () => {
-  const { store } = setup();
-  const app = createApp({
-    env: { ...env, MS_CLIENT_ID: 'mid' },
-    store,
-    fetchImpl: async () => new Response(JSON.stringify({
-      id_token: `x.${b64url(new TextEncoder().encode(JSON.stringify({
-        iss: 'https://login.microsoftonline.com/evil/v2.0', tid: 'evil', aud: 'mid', exp: 9e9, nonce: 'n1', sub: 'm-1', preferred_username: 'admin@x.bg',
-      })))}.y`,
-    })),
-  });
-  // Сертификатът не е нужен за проверката: подписът на клиента се подменя.
-  const flow = await signToken({ provider: 'microsoft', state: 's1', nonce: 'n1', verifier: 'v' }, env.SESSION_SECRET, 600);
-  const res = await app(new Request(`${ORIGIN}/api/auth/microsoft/callback?state=s1&code=c`, { headers: { cookie: `__Host-bc_oauth=${flow}` } })).catch((e) => e);
-  if (res instanceof Response) {
-    assert.match(res.headers.get('location'), /error=/);
-  }
-  assert.equal((await store.find('users', 'id', 'admin@x.bg'))[0].microsoftId, undefined);
-});
-
-test('еднократният линк се пази само като хеш', async () => {
-  const { store, call } = setup();
-  const res = await call('POST', '/api/platform/users/user%40x.bg/reset', { as: 'staff@buladmin.eu', org: null });
-  const token = res.data.link.split('#t=')[1];
-  const [u] = await store.find('users', 'id', 'user@x.bg');
-  assert.equal(u.resetTokenHash, b64url(await sha256(token)));
 });
 
 test('имената на колоните не съвпадат с вградените полета в SharePoint', async () => {

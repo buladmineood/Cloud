@@ -65,34 +65,6 @@ export async function verifyToken(token, secret, nowMs = Date.now()) {
   }
 }
 
-// Cloudflare Workers позволява най-много 100 000 итерации за PBKDF2. Затова паролата първо минава
-// през HMAC с отделна тайна (pepper), пазена в Cloudflare: откраднат списък с хешове от SharePoint
-// не може да се разбива без нея. Броят итерации е в самия хеш, за да може да се вдигне по-късно.
-const PBKDF2_ITERATIONS = 100_000;
-
-async function pbkdf2(password, salt, iterations, pepper) {
-  const peppered = await crypto.subtle.sign('HMAC', await hmacKey(pepper), enc.encode(password));
-  const key = await crypto.subtle.importKey('raw', peppered, 'PBKDF2', false, ['deriveBits']);
-  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations }, key, 256);
-  return b64url(new Uint8Array(bits));
-}
-
-export async function hashPassword(password, pepper) {
-  const salt = crypto.getRandomValues(new Uint8Array(16));
-  const hash = await pbkdf2(password, salt, PBKDF2_ITERATIONS, pepper);
-  return `pbkdf2-sha256$${PBKDF2_ITERATIONS}$${b64url(salt)}$${hash}`;
-}
-
-// Без съхранен хеш се смята фиктивен, за да не издава времето за отговор дали акаунтът съществува.
-export async function verifyPassword(password, stored, pepper) {
-  const [scheme, iterations, salt, hash] = String(stored || '').split('$');
-  if (scheme !== 'pbkdf2-sha256' || !hash) {
-    await pbkdf2(password, new Uint8Array(16), PBKDF2_ITERATIONS, pepper);
-    return false;
-  }
-  return safeEqual(await pbkdf2(password, b64urlDecode(salt), Number(iterations), pepper), hash);
-}
-
 // Удостоверяване пред Microsoft със сертификат, защото клиентските тайни са блокирани в tenant-а.
 // https://learn.microsoft.com/en-us/entra/identity-platform/certificate-credentials
 export const CLIENT_ASSERTION_TYPE = 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer';

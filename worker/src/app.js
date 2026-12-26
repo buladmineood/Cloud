@@ -304,6 +304,20 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     summary,
   });
 
+  // Администратор на БУЛАДМИН отваря чужда фирма: по един запис на час, за да не се пълни историята при всяко презареждане.
+  const opened = new Map();
+  async function logOpened(ctx) {
+    const key = `${ctx.user.id}|${ctx.org.id}`;
+    if (now().getTime() - (opened.get(key) || 0) < 3600 * 1000) return;
+    try {
+      await audit(ctx, 'orgs', ctx.org.id, 'Отворена от БУЛАДМИН');
+      if (opened.size > 5000) opened.clear();
+      opened.set(key, now().getTime());
+    } catch (err) {
+      console.error('open not logged', err.message);
+    }
+  }
+
   const changedLabels = (entity, before, after) => Object.keys(after)
     .filter((key) => String(before[key] ?? '') !== String(after[key] ?? ''))
     .map((key) => LABELS[entity][key] || key);
@@ -519,6 +533,7 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
       Promise.all(entities.map((e) => (allowed(e) ? ctx.db.find(e, 'orgId', ctx.org.id) : []))),
       store.find('members', 'orgId', ctx.org.id),
       ctx.db.find('audit', 'orgId', ctx.org.id),
+      ctx.platform && logOpened(ctx),
     ]);
     const data = {};
     entities.forEach((entity, i) => {

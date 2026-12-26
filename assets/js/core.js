@@ -324,15 +324,17 @@ export const autoLogin = {
   on: () => localStorage.removeItem(NO_AUTO),
 };
 
+// Излиза от услугата и отива в id.buladmin.eu, където човекът избира дали да излезе и от общия профил.
+async function logout() {
+  const { next } = await api('/auth/logout', { method: 'POST' }).catch(() => ({ next: '/' }));
+  autoLogin.off();
+  location.href = next;
+}
+
 export function mountShell({ user, detail, nav, switcher }) {
   autoLogin.on();
   const main = h('main', { class: 'app__main', id: 'main', tabindex: '-1' });
   const navList = h('ul', { class: 'app__nav-list' });
-  const logout = async () => {
-    await api('/auth/logout', { method: 'POST' }).catch(() => {});
-    autoLogin.off();
-    location.href = '/';
-  };
   const brand = () => h('a', { class: 'brand brand--light', href: '#/' },
     h('span', { class: 'brand__tile' }, h('img', { src: '/assets/img/logo-mark.webp', alt: '', width: 28, height: 28 })),
     h('span', { class: 'brand__word' }, 'БУЛ', h('b', {}, 'АДМИН')));

@@ -38,13 +38,33 @@ const PROVIDERS = {
       upn: c.preferred_username || '',
     }),
   },
+  // Общият вход на БУЛАДМИН (id.buladmin.eu). Имейлът там винаги е потвърден.
+  buladmin: {
+    enabled: (env) => !!(env.BULADMIN_ID_ORIGIN && env.BULADMIN_ID_SECRET),
+    authUrl: (env) => `${env.BULADMIN_ID_ORIGIN}/oauth/authorize`,
+    tokenUrl: (env) => `${env.BULADMIN_ID_ORIGIN}/oauth/token`,
+    clientId: () => 'cloud',
+    clientAuth: async (env) => ({ client_secret: env.BULADMIN_ID_SECRET }),
+    issuerOk: (c, env) => c.iss === env.BULADMIN_ID_ORIGIN,
+    identity: (c) => ({
+      sub: `buladmin:${c.sub}`,
+      provider: 'buladmin',
+      email: c.email_verified ? c.email || '' : '',
+      name: c.name || '',
+      firstName: '',
+      lastName: '',
+    }),
+  },
 };
 
-export const isProvider = (name) => Object.hasOwn(PROVIDERS, name);
+export const isProvider = (name, env) =>
+  Object.hasOwn(PROVIDERS, name) && (PROVIDERS[name].enabled?.(env) ?? true);
+const urlOf = (value, env) => (typeof value === 'function' ? value(env) : value);
 
 const redirectUri = (env, provider) => `${env.APP_ORIGIN}/api/auth/${provider}/callback`;
 
-export async function beginLogin(env, provider) {
+// `silent`: влиза само ако човекът вече е влязъл в общия вход. Свързването винаги показва с кого.
+export async function beginLogin(env, provider, { silent = false, linking = false } = {}) {
   const p = PROVIDERS[provider];
   const flow = { provider, state: randomToken(), nonce: randomToken(), verifier: randomToken(48) };
   const params = new URLSearchParams({
@@ -56,9 +76,9 @@ export async function beginLogin(env, provider) {
     nonce: flow.nonce,
     code_challenge: b64url(await sha256(flow.verifier)),
     code_challenge_method: 'S256',
-    prompt: 'select_account',
+    prompt: provider !== 'buladmin' ? 'select_account' : silent ? 'none' : linking ? 'consent' : 'select_account',
   });
-  return { flow, url: `${p.authUrl}?${params}` };
+  return { flow, url: `${urlOf(p.authUrl, env)}?${params}` };
 }
 
 function decodeClaims(idToken) {
@@ -71,7 +91,9 @@ function decodeClaims(idToken) {
 // подписът може да не се проверява; всички останали твърдения се проверяват.
 export async function completeLogin(env, provider, flow, code, fetchImpl, nowMs = Date.now()) {
   const p = PROVIDERS[provider];
-  const res = await fetchImpl(p.tokenUrl, {
+  // Worker не стига до друг Worker в същия домейн през обикновен адрес, затова към id се минава по вътрешната връзка.
+  const send = provider === 'buladmin' && env.BULADMIN_ID ? (...args) => env.BULADMIN_ID.fetch(...args) : fetchImpl;
+  const res = await send(urlOf(p.tokenUrl, env), {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
@@ -86,7 +108,7 @@ export async function completeLogin(env, provider, flow, code, fetchImpl, nowMs 
   if (!res.ok) throw new Error(`token endpoint ${res.status}`);
   const claims = decodeClaims((await res.json()).id_token);
   const nowSec = nowMs / 1000;
-  if (!p.issuerOk(claims)) throw new Error('bad issuer');
+  if (!p.issuerOk(claims, env)) throw new Error('bad issuer');
   if (claims.aud !== p.clientId(env)) throw new Error('bad audience');
   if (!(claims.exp > nowSec)) throw new Error('expired id_token');
   if (claims.nonce !== flow.nonce) throw new Error('bad nonce');

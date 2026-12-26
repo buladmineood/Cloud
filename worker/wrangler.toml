@@ -27,6 +27,13 @@ MAIL_FROM = "no-reply@cloud.buladmin.eu"
 RESERVED_REPLY_TO = "call@bulmail.eu, @buladmin.eu"
 # Отпечатък (RFC 7638) на ACME акаунта в Let's Encrypt; публичен. Виж scripts/biss-cert.mjs.
 ACME_THUMBPRINT = "3I8TlbMUUaYYJBGRviuy4tINvW-uULY3MvqtW2Xmt_g"
+# Общият вход id.buladmin.eu. Тайната BULADMIN_ID_SECRET е същата като USLUGA_CLOUD_TAYNA в id; без нея входът е изключен.
+BULADMIN_ID_ORIGIN = "https://id.buladmin.eu"
+
+# Вътрешна връзка към id: през обикновен адрес Worker не стига до друг Worker в същия домейн.
+[[services]]
+binding = "BULADMIN_ID"
+service = "buladmin-id"
 
 # Ограничение на опитите за вход и линкове: до 20 заявки в минута от един IP адрес за всеки вид.
 [[ratelimits]]

@@ -145,6 +145,7 @@ a { color: var(--navy); }
 .btn--ghost:hover { background: var(--tint); color: var(--navy); border-color: var(--navy); }
 .btn--provider { width: 100%; min-height: 52px; background: var(--paper); color: var(--navy); border-color: var(--line); }
 .btn--provider:hover { background: var(--tint); border-color: var(--navy); }
+.btn--provider img { box-sizing: border-box; width: 24px; height: 24px; flex: none; padding: 2px; background: #fff; border-radius: 4px; }
 .btn--provider svg { width: 20px; height: 20px; flex: none; }
 .btn--small { min-height: 38px; padding: 6px 14px; font-size: .9rem; }
 .link-btn { padding: 0; border: 0; background: none; color: var(--navy); font: inherit; text-decoration: underline; cursor: pointer; }

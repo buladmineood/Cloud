@@ -12,7 +12,7 @@ import { EOP_FILE, importStep } from '../src/eop.js';
 import { b64url, sha256, signToken } from '../src/crypto.js';
 import { MemoryStore } from '../src/store.js';
 
-const PORT = 8790;
+const PORT = Number(process.env.PORT) || 8790;
 const ORIGIN = `http://localhost:${PORT}`;
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const env = {
@@ -21,6 +21,9 @@ const env = {
   PASSWORD_PEPPER: 'dev-only',
   MAIL_ENABLED: process.env.DEV_MAIL ? 'true' : 'false',
   MAIL_FROM: 'no-reply@cloud.buladmin.eu',
+  // Общият вход, когато е пуснат локално (хранилище buladmineood/id, порт 8790; Cloud тогава е с PORT=8789).
+  BULADMIN_ID_ORIGIN: process.env.BULADMIN_ID_ORIGIN,
+  BULADMIN_ID_SECRET: process.env.BULADMIN_ID_SECRET,
 };
 const DEV_SETUP_TOKEN = 'u.dev-setup';
 
@@ -178,7 +181,7 @@ const MIME = {
 
 createServer(async (req, res) => {
   const url = new URL(req.url, ORIGIN);
-  if (url.pathname.startsWith('/api/auth/') && url.pathname.endsWith('/start')) {
+  if (url.pathname.startsWith('/api/auth/') && url.pathname.endsWith('/start') && !url.pathname.includes('/buladmin/')) {
     // Бутоните за Google и Microsoft влизат като администратор.
     url.pathname = '/dev/login';
     url.searchParams.set('as', 'admin');

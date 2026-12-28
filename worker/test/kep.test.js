@@ -376,7 +376,7 @@ test('НАП API: ключът е шифрован, подписът на фай
   assert.equal(result.status, 200, JSON.stringify(result.data));
   assert.match(result.data.html, /приета/);
   assert.equal(result.data.summary, 'Подадената от Вас Декларация е приета.');
-  assert.deepEqual(sent[1].body, { taxpayerPin: '123456786', taxpayerPinType: 'BUS_BULSTAT', userPin: '8001010000', userPinType: 'IND_EGN', userSignatureBase64: USER, documentId: 1, entryNumber: '30E000000001', entryDate: '2026-11-14' });
+  assert.deepEqual(sent[1].body, { taxpayerPin: '123456786', taxpayerPinType: 'BUS_BULSTAT', userPin: '8001010000', userPinType: 'IND_EGN', userSignatureBase64: USER, documentId: 1 }, 'само ID, без входящ номер');
   // Ръчна проверка (тестовите случаи на НАП): по ID на документ.
   const manual = await call('POST', '/api/nap/result', { as: 'user@x.bg', body: { chain: [USER], documentId: '2' } });
   assert.equal(manual.status, 200);

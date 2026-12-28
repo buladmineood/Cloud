@@ -1,7 +1,7 @@
 // Подаване към НАП през публичното API (раздел „Декларации“): настройки на ключа, подаване с КЕП,
 // списък на подадените и справка за резултата. Ключът е само на сървъра; тук се вижда маскиран.
-import { api, confirmDialog, formatDate, formatTime, h, icon, selectField, showError, showFieldErrors, toast } from './core.js?v=8ba5573f4a';
-import { pickCertificate, reportView, signNapFiles } from './kep.js?v=8ba5573f4a';
+import { api, confirmDialog, formatDate, formatTime, h, icon, selectField, showError, showFieldErrors, toast } from './core.js?v=88f16f250f';
+import { pickCertificate, reportView, signNapFiles } from './kep.js?v=88f16f250f';
 
 export const NAP_ENV_LABELS = { test: 'Тестова среда', prod: 'Реална среда' };
 

@@ -288,7 +288,10 @@ a.chip { text-decoration: none; }
 /* Подаване към НАП */
 .pill[data-napenv="test"] { background: var(--warn-bg); color: var(--warn-ink); border-color: var(--gold-soft); }
 .pill[data-napenv="prod"] { background: var(--ok-bg); color: var(--ok); border-color: var(--ok-line); }
-.nap-result { max-height: 60vh; overflow: auto; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface, #fff); color: var(--ink); }
+.nap-result { max-height: 60vh; overflow: auto; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); line-height: 1.5; }
 .nap-result table { width: 100%; border-collapse: collapse; margin: 0 0 8px; }
-.nap-result td, .nap-result th { padding: 4px 6px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.nap-result td, .nap-result th { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; background: transparent; color: var(--ink); }
+.nap-result tr:nth-child(even) td { background: var(--tint); }
+.nap-result b, .nap-result strong, .nap-result h1, .nap-result h2, .nap-result h3, .nap-result h4 { color: var(--ink); }
+.nap-result h1, .nap-result h2, .nap-result h3, .nap-result h4 { font-size: 1rem; margin: 8px 0; }
 .nap-raw { max-height: 60vh; overflow: auto; white-space: pre-wrap; word-break: break-word; }

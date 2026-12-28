@@ -183,9 +183,8 @@ export function resultBody({ taxpayer, user, certB64, documentId, entryNumber, e
     userPin: user.pin,
     userPinType: user.type,
     userSignatureBase64: certB64,
-    ...(documentId ? { documentId: Number(documentId) } : {}),
-    ...(entryNumber ? { entryNumber } : {}),
-    ...(entryDate ? { entryDate } : {}),
+    // НАП търси или по ID на документа, или по входящ номер + дата — не по двете заедно.
+    ...(documentId ? { documentId: Number(documentId) } : { entryNumber, entryDate }),
   };
 }
 

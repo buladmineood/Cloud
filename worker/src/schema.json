@@ -7,6 +7,8 @@
       { "name": "name", "label": "Наименование", "kind": "text" },
       { "name": "eik", "label": "ЕИК", "kind": "text", "indexed": true },
       { "name": "vatRegistered", "label": "Регистрирана по ДДС", "kind": "choice", "choices": ["Да", "Не", "По чл. 97а"] },
+      { "name": "napEnv", "label": "НАП API: среда", "kind": "choice", "choices": ["test", "prod"] },
+      { "name": "napKeys", "label": "НАП API: ключове (шифровани)", "kind": "multiline" },
       { "name": "vatNumber", "label": "ДДС номер", "kind": "text" },
       { "name": "mol", "label": "МОЛ", "kind": "text" },
       { "name": "country", "label": "Държава", "kind": "text" },
@@ -370,6 +372,31 @@
       { "name": "cashOrder", "label": "Касов ордер №", "kind": "text" },
       { "name": "createdBy", "label": "Въвел", "kind": "text" },
       { "name": "createdAt", "label": "Въведено на", "kind": "date" }
+    ]
+  },
+  "napSubmissions": {
+    "title": "Cloud - Подадени към НАП",
+    "titleLabel": "ID подаване",
+    "prefix": "NAP",
+    "label": "Подадени към НАП",
+    "single": "Подаване към НАП",
+    "columns": [
+      { "name": "orgId", "label": "Организация", "kind": "text", "indexed": true, "system": true, "hidden": true },
+      { "name": "service", "label": "Услуга", "kind": "text" },
+      { "name": "napEnv", "label": "Среда", "kind": "text" },
+      { "name": "taxpayerPin", "label": "Задължено лице", "kind": "text" },
+      { "name": "taxpayerPinType", "label": "Вид идентификатор", "kind": "text" },
+      { "name": "period", "label": "Период", "kind": "text" },
+      { "name": "fileNames", "label": "Файлове", "kind": "multiline" },
+      { "name": "entryNumber", "label": "Входящ номер", "kind": "text", "indexed": true },
+      { "name": "entryDate", "label": "Дата на входиране", "kind": "text" },
+      { "name": "documentId", "label": "ID на документ в НАП", "kind": "text" },
+      { "name": "signerName", "label": "Подписал", "kind": "text" },
+      { "name": "signerCert", "label": "Сертификат на подписващия", "kind": "multiline" },
+      { "name": "resultSummary", "label": "Резултат", "kind": "multiline" },
+      { "name": "resultCheckedAt", "label": "Проверен", "kind": "date" },
+      { "name": "createdBy", "label": "Подал", "kind": "text" },
+      { "name": "createdAt", "label": "Създаден", "kind": "date" }
     ]
   },
   "audit": {

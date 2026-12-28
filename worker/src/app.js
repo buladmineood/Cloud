@@ -14,8 +14,12 @@ import {
 import { CATEGORIES, EOP_FILE, EOP_SOURCE, eopUrl, filterNotices, importStep, REGIONS, stillOpen } from './eop.js';
 import { checkVatNumber, checkVies, isEik, lookupCompany, SME_PORTAL, splitVat, VIES_PORTAL } from './registry.js';
 import {
-  BISS_PORTS, buildCms, fromB64, loadServerCert, loadTrustedList, publicReport, signedAttributes, signForBiss, toB64, trustedAkis, TSL_URL, validateChain, verifyBissSignature,
+  BISS_PORTS, buildCms, certInfo, decryptServerCert, encryptServerCert, fromB64, loadServerCert, loadTrustedList, parseCert, publicReport, signedAttributes, signForBiss, toB64, trustedAkis, TSL_URL,
+  validateChain, verifyBissSignature,
 } from './kep.js';
+import {
+  checkSubmission, cleanKey, decodeResult, maskKey, NAP_ENVS, NAP_SERVICES, napErrorMessage, PIN_TYPES, resultBody, submitBody, taxpayerTypeOf, userPinOf,
+} from './nap-api.js';
 import { CHECKLIST_STATES, defaultChecklist, OPEN_TENDER_STAGES, validateChecklist } from './procurement.js';
 import schema from './schema.json' with { type: 'json' };
 import {
@@ -265,12 +269,12 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     SESSION_TTL,
   );
 
-  async function readBody(request) {
+  async function readBody(request, max = MAX_BODY) {
     if (!(request.headers.get('content-type') || '').startsWith('application/json')) {
       throw new HttpError(415, 'Невалидна заявка.');
     }
     const text = await request.text();
-    if (text.length > MAX_BODY) throw new HttpError(413, 'Данните са твърде много.');
+    if (text.length > max) throw new HttpError(413, 'Данните са твърде много.');
     try {
       const body = JSON.parse(text);
       if (body && typeof body === 'object' && !Array.isArray(body)) return body;
@@ -339,7 +343,7 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
 
   // Сайтът на фирмата. Фирма без собствен сайт (преди преноса) ползва централния.
   const orgDb = (org) => store.forSite(org?.sitePath || '');
-  const ORG_SITE_TABLES = Object.keys(schema).filter((k) => schema[k].generic).concat(['documents', 'payments', 'audit']);
+  const ORG_SITE_TABLES = Object.keys(schema).filter((k) => schema[k].generic).concat(['documents', 'payments', 'napSubmissions', 'audit']);
 
   async function orgUsage(org) {
     const db = orgDb(org);
@@ -547,6 +551,9 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
       ...publicUser(users[i]), role: m.role, isActive: m.isActive === 'Да' && users[i].isActive === 'Да' ? 'Да' : 'Не',
     })).filter(Boolean);
     data.company = ownCompany(ctx.org);
+    data.nap = await napPublic(ctx.org);
+    // До подготовката на списъка в сайта на фирмата (npm run provision) подаванията са празни.
+    data.napSubmissions = (await ctx.db.find('napSubmissions', 'orgId', ctx.org.id).catch(() => [])).map(publicNap);
     data.org = {
       id: ctx.org.id, name: ctx.org.name, status: ctx.org.orgStatus, hasLogo: !!ctx.org.logoItemId, planUntil: ctx.org.planUntil || '',
     };
@@ -1685,6 +1692,201 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     }
   }
 
+  // --- Подаване към НАП през публичното API (раздел „Декларации“) ---
+
+  const NAP_LABEL = 'buladmin-nap-v1';
+  async function napKeysOf(org) {
+    if (!org.napKeys) return {};
+    try { return await decryptServerCert(env, org.napKeys, NAP_LABEL); } catch { return {}; }
+  }
+  const napEnvOf = (org) => (org.napEnv === 'prod' ? 'prod' : 'test');
+  async function napPublic(org) {
+    const keys = await napKeysOf(org);
+    return { env: napEnvOf(org), test: maskKey(keys.test), prod: maskKey(keys.prod) };
+  }
+  const publicNap = (r) => {
+    const { signerCert, ...rest } = r;
+    return { ...rest, fileNames: parseJson(r.fileNames, []), hasCert: !!signerCert };
+  };
+
+  async function saveNapSettings(request) {
+    const ctx = await orgContext(request, { role: 'admin' });
+    const body = await readBody(request);
+    const keys = await napKeysOf(ctx.org);
+    const patch = {};
+    try {
+      for (const name of ['test', 'prod']) {
+        if (body[`${name}Clear`]) delete keys[name];
+        else if (body[`${name}Key`]) keys[name] = cleanKey(body[`${name}Key`]);
+      }
+    } catch (err) {
+      throw new HttpError(422, err.message, err.fields);
+    }
+    if (body.env) {
+      if (!NAP_ENVS[body.env]) throw new HttpError(422, 'Невалидна среда.');
+      patch.napEnv = body.env;
+    }
+    patch.napKeys = Object.keys(keys).length ? await encryptServerCert(env, keys, NAP_LABEL) : '';
+    await store.update('orgs', ctx.org.id, { ...patch, updatedAt: nowIso() });
+    const next = { ...ctx.org, ...patch };
+    await audit(ctx, 'orgs', ctx.org.id, 'Настройки за НАП API', `Среда: ${NAP_ENVS[napEnvOf(next)].label}`);
+    return json(await napPublic(next));
+  }
+
+  // Заявка към НАП: ключът е само тук, в Worker-а; към браузъра не излиза.
+  async function napCall(org, which, path, payload) {
+    const key = (await napKeysOf(org))[which];
+    if (!key) throw new HttpError(409, `Няма въведен API ключ за ${NAP_ENVS[which].label.toLowerCase()}. Въведете го в „Настройки“ → „НАП API“.`);
+    let res;
+    try {
+      res = await fetchImpl(`${NAP_ENVS[which].base}${path}`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(60000),
+      });
+    } catch {
+      throw new HttpError(502, 'НАП не отговаря. Опитайте след малко.');
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new HttpError(res.status === 404 ? 404 : res.status === 429 ? 429 : 502, napErrorMessage(res.status, data), { napCode: data.errorCode || '', exceptionId: data.exceptionId || '' });
+    return data;
+  }
+
+  // Задълженото лице: по подразбиране фирмата (ЕИК), иначе въведеното (напр. счетоводител за свой клиент).
+  function napTaxpayer(ctx, body) {
+    const pin = clean(body.taxpayerPin, 20) || ctx.org.eik;
+    if (!/^\d{9,13}$/.test(pin || '')) throw new HttpError(422, 'Невалиден идентификатор на задълженото лице.', { taxpayerPin: 'ЕИК, ЕГН или ЛНЧ.' });
+    const type = PIN_TYPES.includes(body.taxpayerPinType) ? body.taxpayerPinType : taxpayerTypeOf(pin);
+    return { pin, type };
+  }
+
+  function napUser(identifier) {
+    const user = userPinOf(identifier);
+    if (!user) throw new HttpError(422, 'В сертификата няма ЕГН или ЛНЧ на подписващия: НАП приема само КЕП на физическо лице.');
+    return user;
+  }
+
+  // Стъпка 1: данни за подпис на всеки файл (подписани атрибути с хеша му), подписани за BISS от сървъра.
+  async function napPrepare(request) {
+    const ctx = await orgContext(request, { role: 'editor' });
+    const body = await readBody(request);
+    const chain = Array.isArray(body.chain) ? body.chain : [];
+    const digests = Array.isArray(body.digests) ? body.digests.slice(0, 2).map((d) => clean(d, 100)) : [];
+    if (!chain[0]) throw new HttpError(422, 'Изберете сертификат.');
+    if (!digests.length) throw new HttpError(422, 'Изберете файл.');
+    const server = await kepServer();
+    const contents = [];
+    for (const digest of digests) contents.push(await signedAttributes(chain[0], digest).catch((err) => { throw new HttpError(422, err.message); }));
+    const token = await signToken({
+      k: 'kep', p: 'nap', u: ctx.user.id, o: ctx.org.id, g: digests, h: await Promise.all(contents.map(contentHash)),
+    }, env.SESSION_SECRET, 600);
+    return json({
+      token,
+      contents: contents.map(toB64),
+      signedContents: await Promise.all(contents.map((c) => signForBiss(server, c))),
+      signedContentsCert: contents.map(() => server.chain[0]),
+      confirmText: contents.map(() => 'hash'),
+    });
+  }
+
+  // Стъпка 2: проверка на подписите и сертификата, сглобяване на PKCS#7 и подаване към НАП.
+  async function napSubmit(request) {
+    const ctx = await orgContext(request, { role: 'editor' });
+    const body = await readBody(request, 12 * 1024 * 1024);
+    const token = await verifyToken(body.token, env.SESSION_SECRET, now().getTime());
+    if (!token || token.k !== 'kep' || token.p !== 'nap' || token.u !== ctx.user.id || token.o !== ctx.org.id) {
+      throw new HttpError(400, 'Заявката за подпис е изтекла. Опитайте отново.');
+    }
+    const which = NAP_ENVS[body.env] ? body.env : napEnvOf(ctx.org);
+    let checked;
+    try {
+      checked = checkSubmission({
+        ...body,
+        files: (Array.isArray(body.files) ? body.files : []).slice(0, 3).map((f) => ({ name: clean(f.name, 200), docType: clean(f.docType, 40), bytes: fromB64(f.content) })),
+      });
+    } catch (err) {
+      throw new HttpError(422, err.message, err.fields);
+    }
+    const chain = Array.isArray(body.chain) ? body.chain.slice(0, 8) : [];
+    const contents = Array.isArray(body.contents) ? body.contents.map(fromB64) : [];
+    const signatures = Array.isArray(body.signatures) ? body.signatures : [];
+    if (!chain[0] || contents.length !== checked.files.length || signatures.length !== contents.length || token.g.length !== contents.length) {
+      throw new HttpError(422, 'Липсва подпис на някой от файловете.');
+    }
+    for (const [i, file] of checked.files.entries()) {
+      if (toB64(new Uint8Array(await crypto.subtle.digest('SHA-256', file.bytes))) !== token.g[i]) throw new HttpError(400, 'Файлът е променен след подписването.');
+      if (await contentHash(contents[i]) !== token.h[i]) throw new HttpError(400, 'Подписаните данни не съвпадат със заявката.');
+      if (!(await verifyBissSignature(chain[0], contents[i], signatures[i]).catch(() => false))) throw new HttpError(422, 'Подписът не съответства на сертификата.');
+    }
+    const report = await validateChain(chain, { fetchImpl, trustedList: await kepTrustedList(), now: now() }).catch((err) => { throw new HttpError(err.status || 502, err.message); });
+    if (!report.ok) throw new HttpError(422, `Сертификатът не може да се ползва: ${report.errors.join(' ')}`, { report: publicReport(report) });
+    const user = napUser(report._identifier);
+    const taxpayer = napTaxpayer(ctx, body);
+    const files = checked.files.map((f, i) => ({ ...f, contentBase64: toB64(f.bytes), pkcs7Base64: toB64(buildCms(chain, contents[i], signatures[i])) }));
+    const answer = await napCall(ctx.org, which, '/', submitBody({
+      taxpayer, user, certB64: chain[0], service: checked.service, period: checked.period, files,
+    }));
+    const record = {
+      id: newId('napSubmissions'),
+      orgId: ctx.org.id,
+      service: checked.service,
+      napEnv: which,
+      taxpayerPin: taxpayer.pin,
+      taxpayerPinType: taxpayer.type,
+      period: checked.period.year ? `${checked.period.taxPeriodFrom}-${checked.period.taxPeriodTo}.${checked.period.year}` : '',
+      fileNames: JSON.stringify(files.map((f) => ({ name: f.fileName, docType: f.fileDocumentType, size: f.bytes.length, records: f.numRecords ?? null }))),
+      entryNumber: clean(answer.entryNumber, 60),
+      entryDate: clean(answer.entryDate, 20),
+      documentId: answer.documentId != null ? String(answer.documentId) : '',
+      signerName: String(report.signer.name || '').slice(0, 120),
+      signerCert: chain[0],
+      resultSummary: '',
+      createdBy: ctx.user.id,
+      createdAt: nowIso(),
+    };
+    await ctx.db.create('napSubmissions', record);
+    await audit(ctx, 'napSubmissions', record.id, `Подаване към НАП (${NAP_ENVS[which].label})`, `${NAP_SERVICES[checked.service].label}; вх. № ${record.entryNumber || '—'}`);
+    return json(publicNap(record), 201);
+  }
+
+  // Резултат от обработката: по запис от списъка или ръчно (входящ номер и дата или ID на документ).
+  async function napResult(request) {
+    const ctx = await orgContext(request);
+    const body = await readBody(request);
+    let record = null;
+    let query;
+    if (body.id) {
+      record = await getRecord(ctx, 'napSubmissions', clean(body.id, 40));
+      query = {
+        which: record.napEnv === 'prod' ? 'prod' : 'test', cert: record.signerCert, documentId: record.documentId, entryNumber: record.entryNumber, entryDate: record.entryDate,
+        taxpayer: { pin: record.taxpayerPin, type: record.taxpayerPinType },
+      };
+    } else {
+      const chain = Array.isArray(body.chain) ? body.chain : [];
+      if (!chain[0]) throw new HttpError(422, 'Изберете сертификат.');
+      query = {
+        which: NAP_ENVS[body.env] ? body.env : napEnvOf(ctx.org),
+        cert: chain[0],
+        documentId: /^\d{1,18}$/.test(String(body.documentId || '')) ? String(body.documentId) : '',
+        entryNumber: clean(body.entryNumber, 60),
+        entryDate: isValidDay(body.entryDate) ? body.entryDate : '',
+        taxpayer: napTaxpayer(ctx, body),
+      };
+      if (!query.documentId && !(query.entryNumber && query.entryDate)) {
+        throw new HttpError(422, 'Въведете ID на документа или входящ номер и дата.', { documentId: 'Или входящ номер и дата.' });
+      }
+    }
+    let identifier;
+    try { identifier = certInfo(parseCert(query.cert)).identifier; } catch { throw new HttpError(422, 'Невалиден сертификат.'); }
+    const answer = await napCall(ctx.org, query.which, '/result', resultBody({ ...query, user: napUser(identifier), certB64: query.cert }));
+    const result = decodeResult(answer);
+    if (record && !ctx.readOnly) {
+      await ctx.db.update('napSubmissions', record.id, { resultSummary: result.summary, resultCheckedAt: nowIso() });
+    }
+    return json({ ...result, env: query.which });
+  }
+
   // --- Администрация на организацията ---
 
   async function saveCompanySettings(request) {
@@ -2288,6 +2490,9 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     if (method === 'POST' && path === '/api/auth/kep/choose') return kepChoose(request);
     if (method === 'POST' && path === '/api/me/kep') return kepLink(request);
     if (method === 'DELETE' && path === '/api/me/kep') return kepUnlink(request);
+    if (method === 'POST' && path === '/api/nap/prepare') return napPrepare(request);
+    if (method === 'POST' && path === '/api/nap/submit') return napSubmit(request);
+    if (method === 'POST' && path === '/api/nap/result') return napResult(request);
     if (method === 'PUT' && (m = path.match(/^\/api\/tenders\/([\w-]{1,40})\/checklist$/))) return saveChecklist(request, m[1]);
     if (method === 'GET' && path === '/api/eop/notices') return eopNotices(request, url);
     if (method === 'POST' && (m = path.match(/^\/api\/eop\/notices\/(\d{1,12})\/follow$/))) return followNotice(request, m[1]);
@@ -2315,6 +2520,7 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     if (method === 'DELETE' && (m = path.match(/^\/api\/payments\/([\w-]{1,40})$/))) return deletePayment(request, m[1]);
 
     if (method === 'PUT' && path === '/api/org/settings') return saveCompanySettings(request);
+    if (method === 'PUT' && path === '/api/org/nap') return saveNapSettings(request);
     if (path === '/api/org/logo') {
       if (method === 'PUT') return uploadLogo(request);
       if (method === 'DELETE') return deleteLogo(request);

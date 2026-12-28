@@ -304,3 +304,106 @@ test('подписан документ: пази се веднъж при до�
   assert.match(mail.attachments[0].name, /подписан с КЕП/);
   assert.deepEqual(mail.attachments[0].bytes, final);
 });
+
+// --- Подаване към НАП през публичното API ---
+
+test('НАП API: ключът е шифрован, подписът на файловете е PKCS#7, заявката е по документацията', async () => {
+  const sent = [];
+  const napFetch = async (url, init) => {
+    if (String(url).startsWith('https://public-api.nra.bg/')) {
+      sent.push({ url: String(url), auth: init.headers.authorization, body: JSON.parse(init.body) });
+      if (String(url).endsWith('/result')) {
+        const html = btoa(String.fromCharCode(...new TextEncoder().encode('<!-- x --><table><tr><td>Подадената от Вас Декларация е приета.</td></tr></table>')));
+        return Response.json({ entryNumber: '30E000000001', entryDate: '2026-11-14', base64FullHtmlResultInfo: html });
+      }
+      return Response.json({ entryNumber: '30E000000001', entryDate: '2026-11-14', documentId: 1 });
+    }
+    return fetchImpl(url, init);
+  };
+  resetTrustedListCache();
+  resetServerCertCache();
+  const { call, store } = setup({}, { fetchImpl: napFetch, env: { BISS_SERVER_JSON: JSON.stringify(SERVER) } });
+  const KEY = 'eyJhbGciOiJSUzI1NiJ9.test-key-for-nap.signature-1234';
+
+  // Настройки: само администратор; ключът не се връща и не стои в явен вид.
+  assert.equal((await call('PUT', '/api/org/nap', { as: 'user@x.bg', body: { testKey: KEY } })).status, 403);
+  assert.equal((await call('PUT', '/api/org/nap', { as: 'admin@x.bg', body: { testKey: 'къс' } })).status, 422);
+  const saved = await call('PUT', '/api/org/nap', { as: 'admin@x.bg', body: { env: 'test', testKey: `Bearer ${KEY}` } });
+  assert.deepEqual(saved.data, { env: 'test', test: '••••1234', prod: '' });
+  const [org] = await store.find('orgs', 'id', 'ORG-A');
+  assert.ok(org.napKeys && !org.napKeys.includes('test-key'), 'шифрован');
+  assert.deepEqual((await call('GET', '/api/data', { as: 'viewer@x.bg' })).data.nap, { env: 'test', test: '••••1234', prod: '' });
+
+  // Подаване на обр. 1 и обр. 6: хешът на всеки файл → подписани атрибути → „BISS“ → PKCS#7.
+  const d1 = new TextEncoder().encode('ред 1\r\nред 2\r\n');
+  const d6 = new TextEncoder().encode('ред 1\r\n');
+  const digest = async (b) => toB64(new Uint8Array(await crypto.subtle.digest('SHA-256', b)));
+  assert.equal((await call('POST', '/api/nap/prepare', { as: 'viewer@x.bg', body: { chain: [USER], digests: [await digest(d1)] } })).status, 403);
+  const prep = (await call('POST', '/api/nap/prepare', { as: 'user@x.bg', body: { chain: [USER], digests: [await digest(d1), await digest(d6)] } })).data;
+  assert.equal(prep.contents.length, 2);
+  assert.equal(prep.signedContentsCert.length, 2);
+  const signatures = await Promise.all(prep.contents.map((c) => biss(c)));
+  const files = [{ name: 'D1.txt', docType: 'DEC_1', content: toB64(d1) }, { name: 'D6.txt', docType: 'DEC_6', content: toB64(d6) }];
+  const base = { token: prep.token, contents: prep.contents, signatures, chain: [USER, CA], service: 'DEC_1_6', taxPeriodFrom: '10', taxPeriodTo: '10', year: 2026, insuranceFund: 0 };
+  const tampered = await call('POST', '/api/nap/submit', { as: 'user@x.bg', body: { ...base, files: [{ ...files[0], content: toB64(new TextEncoder().encode('друго')) }, files[1]] } });
+  assert.equal(tampered.status, 400, 'файлът е сменен след подписа');
+  assert.equal((await call('POST', '/api/nap/submit', { as: 'user@x.bg', body: { ...base, files, taxPeriodFrom: '13' } })).status, 422);
+  assert.equal(sent.length, 0);
+  const res = await call('POST', '/api/nap/submit', { as: 'user@x.bg', body: { ...base, files } });
+  assert.equal(res.status, 201, JSON.stringify(res.data));
+  assert.equal(res.data.entryNumber, '30E000000001');
+  assert.equal(res.data.signerCert, undefined, 'сертификатът не се връща');
+  const [req] = sent;
+  assert.equal(req.url, 'https://public-api.nra.bg/declaration/api-declarations-test/');
+  assert.equal(req.auth, `Bearer ${KEY}`);
+  assert.deepEqual(
+    [req.body.taxpayerPin, req.body.taxpayerPinType, req.body.userPin, req.body.userPinType, req.body.serviceDocumentType, req.body.taxPeriodFrom, req.body.year, req.body.insuranceFund],
+    ['123456786', 'BUS_BULSTAT', '8001010000', 'IND_EGN', 'DEC_1_6', '10', '2026', 0],
+  );
+  assert.equal(req.body.userSignatureBase64, USER);
+  assert.deepEqual(req.body.files.map((f) => [f.fileName, f.fileType, f.fileDocumentType, f.fileSize, f.numRecords]), [['D1.txt', 'txt', 'DEC_1', d1.length, 2], ['D6.txt', 'txt', 'DEC_6', d6.length, 1]]);
+  // PKCS#7 detached: подписаните атрибути съдържат хеша на файла, подписът е с ключа на лицето.
+  const cms = new pkijs.SignedData({ schema: pkijs.ContentInfo.fromBER(fromB64(req.body.files[0].base64EncodedPkcs7)).content });
+  assert.equal(cms.encapContentInfo.eContent, undefined, 'detached');
+  const ok = await cms.verify({ signer: 0, data: d1.buffer.slice(d1.byteOffset, d1.byteOffset + d1.length), trustedCerts: [cms.certificates[1]], checkChain: false });
+  assert.equal(ok, true);
+
+  // Повторно ползване на подписа не минава.
+  assert.equal((await call('POST', '/api/nap/submit', { as: 'admin@x.bg', body: { ...base, files } })).status, 400, 'токенът е на друг потребител');
+
+  // Резултат: по записа, със запазения сертификат; текстът се пази за списъка.
+  const result = await call('POST', '/api/nap/result', { as: 'viewer@x.bg', body: { id: res.data.id } });
+  assert.equal(result.status, 200, JSON.stringify(result.data));
+  assert.match(result.data.html, /приета/);
+  assert.equal(result.data.summary, 'Подадената от Вас Декларация е приета.');
+  assert.deepEqual(sent[1].body, { taxpayerPin: '123456786', taxpayerPinType: 'BUS_BULSTAT', userPin: '8001010000', userPinType: 'IND_EGN', userSignatureBase64: USER, documentId: 1, entryNumber: '30E000000001', entryDate: '2026-11-14' });
+  // Ръчна проверка (тестовите случаи на НАП): по ID на документ.
+  const manual = await call('POST', '/api/nap/result', { as: 'user@x.bg', body: { chain: [USER], documentId: '2' } });
+  assert.equal(manual.status, 200);
+  assert.equal(sent[2].body.documentId, 2);
+  assert.equal((await call('POST', '/api/nap/result', { as: 'user@x.bg', body: { chain: [USER] } })).status, 422);
+  const list = (await call('GET', '/api/data', { as: 'user@x.bg' })).data.napSubmissions;
+  assert.equal(list.length, 1);
+  assert.equal(list[0].resultSummary, 'Подадената от Вас Декларация е приета.');
+  assert.deepEqual(list[0].fileNames.map((f) => f.records), [2, 1]);
+
+  // Без ключ за реалната среда: ясно съобщение, без заявка към НАП.
+  await call('PUT', '/api/org/nap', { as: 'admin@x.bg', body: { env: 'prod' } });
+  const noKey = await call('POST', '/api/nap/result', { as: 'user@x.bg', body: { chain: [USER], documentId: '2' } });
+  assert.equal(noKey.status, 409);
+  assert.match(noKey.data.error.message, /API ключ/);
+  assert.equal(sent.length, 3);
+});
+
+test('НАП API: грешките на НАП се превеждат', async () => {
+  const { napErrorMessage, userPinOf, checkSubmission } = await import('../src/nap-api.js');
+  assert.equal(napErrorMessage(401, { errorCode: 'MALFORMED_TOKEN' }), 'API ключът е невалиден. Проверете дали е копиран целият.');
+  assert.equal(napErrorMessage(400, { errorCode: 'API_NEW_CODE', i18nMessage: 'Нещо' }), 'Нещо (API_NEW_CODE)');
+  assert.deepEqual(userPinOf('PNOBG-8001010000'), { pin: '8001010000', type: 'IND_EGN' });
+  assert.equal(userPinOf('NTRBG-204567890'), null);
+  const xml = new TextEncoder().encode('<?xml version="1.0"?><a/>');
+  assert.equal(checkSubmission({ service: 'DEC_ETZ62', files: [{ name: 'e.xml', docType: 'DEC_ETZ62', bytes: xml }] }).files[0].fileType, 'xml');
+  assert.throws(() => checkSubmission({ service: 'DEC_ETZ62', files: [{ name: 'e.txt', docType: 'DEC_ETZ62', bytes: xml }] }), (e) => !!e.fields.DEC_ETZ62);
+  assert.throws(() => checkSubmission({ service: 'DEC_HIGH_FISC_RISK', files: [{ name: 'e.xml', docType: 'DEC_FISC_RISK_X', bytes: xml }] }), (e) => !!e.fields.DEC_FISC_RISK);
+  assert.equal(checkSubmission({ service: 'DEC_HIGH_FISC_RISK', files: [{ name: 'e.xml', docType: 'DEC_FISC_RISK_BG_BG', bytes: xml }] }).files[0].fileDocumentType, 'DEC_FISC_RISK_BG_BG');
+});

@@ -116,7 +116,7 @@ console.log(`Сайт: ${site.webUrl}`);
 const listIds = await syncLists(site.id, Object.keys(schema));
 
 // Всяка фирма има собствен сайт с нейните данни; там се добавят само новите колони и таблици.
-const ORG_SITE_TABLES = Object.keys(schema).filter((k) => schema[k].generic).concat(['documents', 'payments', 'audit']);
+const ORG_SITE_TABLES = Object.keys(schema).filter((k) => schema[k].generic).concat(['documents', 'payments', 'napSubmissions', 'audit']);
 const { value: orgItems } = await graph(`/sites/${site.id}/lists/${listIds.orgs}/items?expand=fields&$top=999`);
 for (const { fields: org } of orgItems.filter((item) => item.fields.sitePath && item.fields.dbStatus === 'Готова')) {
   const orgSite = await graph(`/sites/${tomlVar('SP_HOSTNAME')}:${org.sitePath}?$select=id,webUrl`);

@@ -128,7 +128,7 @@ seed.tenders = [
   },
 ];
 // Както в SharePoint: профилите и фирмите са в общия сайт, а данните на всяка фирма — в нейния сайт.
-const ORG_TABLES = ['companies', 'contacts', 'deals', 'activities', 'tenders', 'products', 'purchases', 'documents', 'payments', 'audit'];
+const ORG_TABLES = ['companies', 'contacts', 'deals', 'activities', 'tenders', 'products', 'purchases', 'documents', 'payments', 'napSubmissions', 'audit'];
 const store = new MemoryStore(Object.fromEntries(Object.entries(seed).filter(([table]) => !ORG_TABLES.includes(table))));
 for (const table of ORG_TABLES) {
   for (const row of seed[table] || []) store.forSite(seed.orgs.find((o) => o.id === row.orgId).sitePath).tables[table].push(row);
@@ -156,6 +156,23 @@ if (process.env.DEV_KEP) {
   env.BISS_SERVER_JSON = fixture.serverJson;
   devFetch = fixture.fetchImpl;
   console.log('  КЕП: демо доставчик и сертификат на „Демо Администратор“ (dev/.kep-user.json)');
+}
+// DEV_NAP_MOCK=1: примерни отговори на API на НАП (без ключ и без мрежа), по тестовите случаи от комплекта на НАП.
+if (process.env.DEV_NAP_MOCK) {
+  const base = devFetch || fetch;
+  const b64 = (text) => Buffer.from(text, 'utf8').toString('base64');
+  devFetch = async (url, init) => {
+    if (!String(url).startsWith('https://public-api.nra.bg/')) return base(url, init);
+    const body = JSON.parse(init.body);
+    console.log('  НАП (мок):', String(url).replace('https://public-api.nra.bg', ''), body.serviceDocumentType || '', (body.files || []).map((f) => `${f.fileName}:${f.fileDocumentType}:${f.numRecords ?? ''}`).join(' '));
+    if (!/^Bearer \S{16,}/.test(init.headers.authorization || '')) return Response.json({ code: 401, errorCode: 'MALFORMED_TOKEN', i18nMessage: 'Malformed token' }, { status: 401 });
+    if (String(url).endsWith('/result')) {
+      if (body.documentId === 2) return Response.json({ entryNumber: '30E000000002', entryDate: '2026-12-28', base64HtmlResult: b64('<table><tr><td>Декларация обр.1 Файлът е отхвърлен : некоректен ЕИК по БУЛСТАТ.</td></tr></table><script>alert(1)</script>') });
+      return Response.json({ entryNumber: '30E000000001', entryDate: '2026-12-28', base64FullHtmlResultInfo: b64('<!-- documentId: 1 --></br>Подадената от Вас Декларация образец ХХХ е приета.</br>') });
+    }
+    return Response.json({ entryNumber: '30E000000001', entryDate: '2026-12-28', documentId: 1 });
+  };
+  console.log('  НАП API: примерни отговори (DEV_NAP_MOCK)');
 }
 const app = createApp({ env, store, ...(devFetch && { fetchImpl: devFetch }) });
 

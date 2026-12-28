@@ -1,6 +1,6 @@
-import { api, autoLogin } from './core.js?v=cb4041676c';
+import { api, autoLogin } from './core.js?v=8ba5573f4a';
 
-import { loginWithKep } from './kep.js?v=cb4041676c';
+import { loginWithKep } from './kep.js?v=8ba5573f4a';
 
 const MESSAGES = {
   login: 'Входът не успя. Опитайте отново.',

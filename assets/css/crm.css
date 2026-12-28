@@ -284,3 +284,11 @@ a.chip { text-decoration: none; }
 .kep-chain li { margin: 2px 0; }
 /* КЕП: избор на профил при вход */
 .kep-profile { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; height: auto; padding: 10px 14px; text-align: left; }
+
+/* Подаване към НАП */
+.pill[data-napenv="test"] { background: var(--warn-bg); color: var(--warn-ink); border-color: var(--gold-soft); }
+.pill[data-napenv="prod"] { background: var(--ok-bg); color: var(--ok); border-color: var(--ok-line); }
+.nap-result { max-height: 60vh; overflow: auto; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface, #fff); color: var(--ink); }
+.nap-result table { width: 100%; border-collapse: collapse; margin: 0 0 8px; }
+.nap-result td, .nap-result th { padding: 4px 6px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.nap-raw { max-height: 60vh; overflow: auto; white-space: pre-wrap; word-break: break-word; }

@@ -41,7 +41,7 @@ const store = new GraphStore(env);
 const run = process.argv.includes('--run');
 const only = arg('--org');
 
-const ORG_SITE_TABLES = Object.keys(schema).filter((k) => schema[k].generic).concat(['documents', 'payments', 'audit']);
+const ORG_SITE_TABLES = Object.keys(schema).filter((k) => schema[k].generic).concat(['documents', 'payments', 'napSubmissions', 'audit']);
 // Историята за профили, фирми и планове остава в общия сайт.
 const CENTRAL_AUDIT = ['users', 'orgs', 'members', 'plans', 'settings'];
 

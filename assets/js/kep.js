@@ -2,8 +2,8 @@
 // BISS показва избора на сертификат и пита за ПИН; сървърът подписва заявките към BISS със сертификата
 // на услугата, проверява веригата до доставчик от националния списък, срока и отменянето (OCSP) и
 // сглобява CMS подписа. PDF-ът се подписва тук (PAdES, ETSI.CAdES.detached) и не се пази никъде.
-import { api, h, toast } from './core.js?v=cb4041676c';
-import { pdfLibs } from './pdf.js?v=cb4041676c';
+import { api, h, toast } from './core.js?v=8ba5573f4a';
+import { pdfLibs } from './pdf.js?v=8ba5573f4a';
 
 const SIG_BYTES = 16384; // място за CMS подписа в PDF (веригата + подписа)
 const PLACEHOLDER = 9999999999;
@@ -270,4 +270,34 @@ export async function linkKep() {
   const prep = await api('/kep/prepare', { method: 'POST', body: { purpose: 'link' } });
   const signature = await bissSign(biss, chain, prep);
   return api('/me/kep', { method: 'POST', body: { token: prep.token, contents: prep.contents, signature, chain } });
+}
+
+// --- Подаване към НАП: подпис на файловете (PKCS#7 detached) с едно въвеждане на ПИН ---
+
+/** Сертификатът от картата (без ПИН) — за справка за резултат от НАП. */
+export async function pickCertificate() {
+  const { chain } = await chooseCertificate();
+  return chain;
+}
+
+/** Подписва файловете за НАП. Връща { token, contents, signatures, chain, report } или null при отказ. */
+export async function signNapFiles(fileBytesList, { confirmLabel = 'Подпишете и подайте' } = {}) {
+  const { biss, chain } = await chooseCertificate();
+  const report = await api('/kep/check', { method: 'POST', body: { chain } });
+  if (!(await reportDialog(report, { confirmLabel }))) return null;
+  const digests = await Promise.all(fileBytesList.map(async (bytes) => b64(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)))));
+  const prep = await api('/nap/prepare', { method: 'POST', body: { chain, digests } });
+  const res = await bissCall(biss.port, '/sign', {
+    version: '1.0',
+    contents: prep.contents,
+    signedContents: prep.signedContents,
+    signedContentsCert: prep.signedContentsCert,
+    contentType: 'data',
+    hashAlgorithm: 'SHA256',
+    signatureType: 'signature',
+    signerCertificateB64: chain[0],
+    confirmText: prep.confirmText,
+  });
+  if (res.signatures?.length !== prep.contents.length) throw new Error('BISS не върна подпис за всеки файл.');
+  return { token: prep.token, contents: prep.contents, signatures: res.signatures, chain, report };
 }

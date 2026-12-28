@@ -1,13 +1,14 @@
 import {
   addressLine, api, confirmDialog, downloadCsv, emptyState, fatal, field, formatDate, formatTime, formDialog, formValues, h, icon,
   money, mountShell, norm, num, pageHead, parseNum, pill, round2, selectField, setOrg, showError, showFieldErrors, timeAgo, toast, today,
-} from './core.js?v=cb4041676c';
-import { buildPdf, saveFile } from './pdf.js?v=cb4041676c';
-import { FORM_GROUPS } from './forms.js?v=cb4041676c';
-import { eikLookup, vatLiveCheck } from './lookup.js?v=cb4041676c';
-import { linkKep, reportView, signedName, signedToast, signPdf } from './kep.js?v=cb4041676c';
-import { balanceConfirmation, cashOrder, handoverProtocol, paymentReminder, ZOP_DOCS, ZOP_NOTE, zopDocument } from './letters.js?v=cb4041676c';
-import { DEFAULT_COUNTRY, placeAutocomplete } from './places.js?v=cb4041676c';
+} from './core.js?v=8ba5573f4a';
+import { buildPdf, saveFile } from './pdf.js?v=8ba5573f4a';
+import { FORM_GROUPS } from './forms.js?v=8ba5573f4a';
+import { eikLookup, vatLiveCheck } from './lookup.js?v=8ba5573f4a';
+import { linkKep, reportView, signedName, signedToast, signPdf } from './kep.js?v=8ba5573f4a';
+import { balanceConfirmation, cashOrder, handoverProtocol, paymentReminder, ZOP_DOCS, ZOP_NOTE, zopDocument } from './letters.js?v=8ba5573f4a';
+import { DEFAULT_COUNTRY, placeAutocomplete } from './places.js?v=8ba5573f4a';
+import { napView } from './nra.js?v=8ba5573f4a';
 
 let shell;
 let main;
@@ -1475,6 +1476,11 @@ function formGroups() {
   return [accounting, zop, ...FORM_GROUPS.map((g) => ({ ...g, items: g.items.map((i) => ({ ...i, run: () => i.run(env) })) }))].filter(Boolean);
 }
 
+function viewNap() {
+  page(pageHead('Подаване към НАП', 'Декларации обр. 1 и 6, ЕТЗ и стоки с висок фискален риск през публичното API на НАП, с подпис с КЕП.'),
+    h('div', { class: 'stack' }, napView(data, { admin: isAdmin(), canEdit: canEdit(), refresh: viewNap })));
+}
+
 function viewForms(query) {
   const groups = formGroups();
   const state = { q: query.get('q') || '' };
@@ -2285,6 +2291,7 @@ function nav() {
     data && { key: 'payments', href: '#/payments', label: 'Плащания', icon: 'wallet', match: /^\/payments/ },
     data && { key: 'purchases', href: '#/purchases', label: 'Покупки', icon: 'doc', match: /^\/purchases/ },
     data && { key: 'forms', href: '#/forms', label: 'Документи и бланки', icon: 'list', match: /^\/forms/ },
+    data && { key: 'nap', href: '#/nap', label: 'Подаване към НАП', icon: 'send', match: /^\/nap/ },
     data && { key: 'products', href: '#/products', label: 'Артикули', icon: 'box', match: /^\/products/ },
     isAdmin() && { group: 'Организация' },
     isAdmin() && { key: 'users', href: '#/users', label: 'Потребители', icon: 'team', match: /^\/users/ },
@@ -2326,6 +2333,7 @@ async function route() {
     if (section === 'documents') return id ? await viewDocument(id, query) : viewDocuments(query);
     if (section === 'payments') return viewPayments();
     if (section === 'forms') return viewForms(query);
+    if (section === 'nap') return viewNap();
     if (section === 'deals' && !id) return viewDeals(query);
     if (section === 'activities' && !id) return viewActivities();
     if (section === 'users' && isAdmin()) return viewUsers();

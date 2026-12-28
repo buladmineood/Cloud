@@ -426,18 +426,18 @@ export function buildCms(chainB64, attrsDer, signatureB64) {
 
 // --- Сървърният сертификат за BISS (криптиран в SharePoint) ---
 
-async function kek(env) {
-  const material = await sha256(enc.encode(`buladmin-biss-v1:${env.MS_CERT_PRIVATE_KEY || env.SESSION_SECRET || ''}`));
+async function kek(env, label = 'buladmin-biss-v1') {
+  const material = await sha256(enc.encode(`${label}:${env.MS_CERT_PRIVATE_KEY || env.SESSION_SECRET || ''}`));
   return crypto.subtle.importKey('raw', material, 'AES-GCM', false, ['encrypt', 'decrypt']);
 }
-export async function encryptServerCert(env, data) {
+export async function encryptServerCert(env, data, label) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await kek(env), enc.encode(JSON.stringify(data)));
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await kek(env, label), enc.encode(JSON.stringify(data)));
   return JSON.stringify({ v: 1, iv: toB64(iv), data: toB64(new Uint8Array(ct)) });
 }
-export async function decryptServerCert(env, text) {
+export async function decryptServerCert(env, text, label) {
   const box = JSON.parse(text);
-  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(box.iv) }, await kek(env), fromB64(box.data));
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(box.iv) }, await kek(env, label), fromB64(box.data));
   return JSON.parse(new TextDecoder().decode(pt));
 }
 

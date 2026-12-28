@@ -1,6 +1,6 @@
 // Създава PDF на оферта или фактура в браузъра с pdf-lib и шрифта Onest (кирилица).
 // Библиотеките (около 1,3 MB) се зареждат само при първото създаване на PDF.
-import { addressLine } from './core.js?v=99c8951fdf';
+import { addressLine } from './core.js?v=f2f9e707fe';
 
 const NAVY = [16, 41, 76];
 const GOLD = [181, 134, 42];

@@ -622,7 +622,7 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     if (!splitVat(vatNumber)) return {};
     try {
       const result = await checkVatNumber(fetchImpl, vatNumber, nowIso());
-      return (result.vies || result.sme)?.checked ? { vatCheck: JSON.stringify(result), vatCheckedAt: result.checkedAt } : {};
+      return (result.vies || result.sme)?.checked ? { vatCheckData: JSON.stringify(result), vatCheckedAt: result.checkedAt } : {};
     } catch {
       return {};
     }
@@ -672,7 +672,7 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     const patch = { ...values, ...derived(entity, values, before), updatedAt: nowIso() };
     // Нов или променен ДДС номер на контрагент: проверява се веднага (VIES или режим за малки предприятия).
     if (entity === 'companies' && 'vatNumber' in values && String(values.vatNumber || '') !== String(before.vatNumber || '')) {
-      Object.assign(patch, values.vatNumber ? await vatCheckFields(values.vatNumber) : { vatCheck: '', vatCheckedAt: '' });
+      Object.assign(patch, values.vatNumber ? await vatCheckFields(values.vatNumber) : { vatCheckData: '', vatCheckedAt: '' });
     }
     await ctx.db.update(entity, id, patch);
     await audit(ctx, entity, id, 'Промяна', changed.join(', '));
@@ -1134,7 +1134,8 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     if (!report._identifier) throw new HttpError(422, 'В сертификата няма идентификатор на лицето (ЕГН/ЛНЧ), по който да се влиза.');
     // Един КЕП може да е свързан с няколко профила (напр. личен и служебен); при вход лицето избира.
     const kepId = await kepIdOf(report._identifier);
-    const kepInfo = JSON.stringify({ name: report.signer.name, identifier: report.signer.identifier, provider: report.provider?.name || '', notAfter: report.signer.notAfter, linkedAt: nowIso() });
+    // Колоната е „един ред текст“ (до 255 знака): дългите имена се съкращават.
+    const kepInfo = JSON.stringify({ name: String(report.signer.name || '').slice(0, 70), identifier: report.signer.identifier, provider: String(report.provider?.name || '').slice(0, 50), notAfter: report.signer.notAfter, linkedAt: nowIso() });
     await store.update('users', user.id, { kepId, kepInfo });
     return json({ ok: true, kep: JSON.parse(kepInfo), report: publicReport(report) });
   }
@@ -1200,7 +1201,7 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     const result = await checkVatNumber(fetchImpl, company.vatNumber, nowIso());
     const r = result.vies || result.sme;
     if (r.checked) {
-      await ctx.db.update('companies', id, { vatCheck: JSON.stringify(result), vatCheckedAt: result.checkedAt, updatedAt: nowIso() });
+      await ctx.db.update('companies', id, { vatCheckData: JSON.stringify(result), vatCheckedAt: result.checkedAt, updatedAt: nowIso() });
       await audit(ctx, 'companies', id, 'Проверка на ДДС номера', `${result.number}: ${r.valid ? 'валиден' : 'невалиден'} (${result.kind === 'sme' ? 'режим за малки предприятия' : 'VIES'})`);
     }
     return json({ ...result, portals: { vies: VIES_PORTAL, sme: SME_PORTAL } });

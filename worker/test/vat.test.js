@@ -18,7 +18,7 @@ const fetchImpl = async (url, init = {}) => {
   if (vies) {
     const full = `${vies[1]}${vies[2]}`;
     if (vies[1] === 'FR') return Response.json({ isValid: false, userError: 'MS_UNAVAILABLE' });
-    return Response.json({ isValid: VALID.has(full), userError: VALID.has(full) ? 'VALID' : 'INVALID', name: full === 'BG175074752' ? 'ПРИМЕР ЕООД' : '---', address: '---', requestDate: '2026-11-14T10:00:00Z' });
+    return Response.json({ isValid: VALID.has(full), userError: VALID.has(full) ? 'VALID' : 'INVALID', name: full === 'BG175074752' ? 'ПРИМЕР ЕООД' : full === 'DE811128135' ? 'KUNDE GESELLSCHAFT MIT BESCHRAENKTER HAFTUNG UND COMPANY KOMMANDITGESELLSCHAFT' : '---', address: full === 'DE811128135' ? 'HAUPTSTRASSE 123, GEBAEUDE B, 3. OBERGESCHOSS, 10115 BERLIN-MITTE, BUNDESREPUBLIK DEUTSCHLAND, POSTFACH 4711 / ZUSTELLBEZIRK NORD' : '---', requestDate: '2026-11-14T10:00:00Z' });
   }
   if (url.includes('sme-verification/services/smeVerificationService')) {
     assert.match(init.body, /<typ:msCode>RO<\/typ:msCode>/);
@@ -56,7 +56,7 @@ test('проверка на ДДС номер през API-то и запис п
   const checked = await call('POST', '/api/companies/CO-DE/vat-check', { as: 'user@x.bg' });
   assert.deepEqual([checked.data.kind, checked.data.vies.valid], ['vies', true]);
   const [co] = await store.forSite(siteOf('ORG-A')).find('companies', 'id', 'CO-DE');
-  assert.equal(JSON.parse(co.vatCheck).vies.valid, true);
+  assert.equal(JSON.parse(co.vatCheckData).vies.valid, true);
   assert.ok(co.vatCheckedAt);
   assert.equal((await call('POST', '/api/companies/CO-X/vat-check', { as: 'user@x.bg' })).status, 422);
   assert.equal((await call('POST', '/api/companies/CO-DE/vat-check', { as: 'viewer@x.bg' })).status, 403);
@@ -108,12 +108,12 @@ test('при въвеждане и промяна на контрагент ДД
   const { call } = setup({}, { fetchImpl });
   const created = await call('POST', '/api/data/companies', { as: 'user@x.bg', body: { name: 'Kunde GmbH', relation: 'Клиент', vatNumber: 'DE811128135' } });
   assert.equal(created.status, 201);
-  assert.equal(JSON.parse(created.data.vatCheck).vies.valid, true);
+  assert.equal(JSON.parse(created.data.vatCheckData).vies.valid, true);
   const changed = await call('PATCH', `/api/data/companies/${created.data.id}`, { as: 'user@x.bg', body: { vatNumber: 'RO999' } });
-  assert.equal(JSON.parse(changed.data.vatCheck).vies.valid, false);
+  assert.equal(JSON.parse(changed.data.vatCheckData).vies.valid, false);
   const cleared = await call('PATCH', `/api/data/companies/${created.data.id}`, { as: 'user@x.bg', body: { vatNumber: '' } });
-  assert.equal(cleared.data.vatCheck, '');
+  assert.equal(cleared.data.vatCheckData, '');
   const noPrefix = await call('POST', '/api/data/companies', { as: 'user@x.bg', body: { name: 'Без код', relation: 'Клиент', vatNumber: '123456789' } });
   assert.equal(noPrefix.status, 201);
-  assert.ok(!noPrefix.data.vatCheck);
+  assert.ok(!noPrefix.data.vatCheckData);
 });

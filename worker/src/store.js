@@ -24,6 +24,16 @@ function fromGraphValue(kind, value) {
   return value;
 }
 
+// SharePoint отказва текст над 255 знака в колона „един ред текст“; MemoryStore прави същото,
+// за да се хващат такива грешки в тестовете.
+function checkTextLimits(table, values) {
+  for (const c of schema[table]?.columns || []) {
+    if (c.kind === 'text' && typeof values[c.name] === 'string' && values[c.name].length > 255) {
+      throw new Error(`${table}.${c.name}: текстът е ${values[c.name].length} знака (SharePoint позволява до 255 в един ред).`);
+    }
+  }
+}
+
 // Колона от schema.json като дефиниция на колона в SharePoint (за създаване на таблици).
 export function columnDefinition(c) {
   const base = { name: c.name, displayName: c.label, indexed: !!c.indexed };
@@ -401,10 +411,11 @@ export class MemoryStore {
   async sendMail(from, to, subject, { html, text }, extra = {}) { this.sentMail.push({ from, to, subject, text, html, ...extra }); }
   async list(table) { return this.tables[table].map((r) => ({ ...r })); }
   async find(table, field, value) { return (await this.list(table)).filter((r) => r[field] === value); }
-  async create(table, record) { this.tables[table].push({ ...record }); return record; }
+  async create(table, record) { checkTextLimits(table, record); this.tables[table].push({ ...record }); return record; }
   async update(table, id, patch) {
     const row = this.tables[table].find((r) => r.id === id);
     if (!row) throw new Error('Record not found');
+    checkTextLimits(table, patch);
     Object.assign(row, patch);
   }
   async remove(table, id) {

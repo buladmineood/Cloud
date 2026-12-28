@@ -1,13 +1,13 @@
 import {
   addressLine, api, confirmDialog, downloadCsv, emptyState, fatal, field, formatDate, formatTime, formDialog, formValues, h, icon,
   money, mountShell, norm, num, pageHead, parseNum, pill, round2, selectField, setOrg, showError, showFieldErrors, timeAgo, toast, today,
-} from './core.js?v=99c8951fdf';
-import { buildPdf, saveFile } from './pdf.js?v=99c8951fdf';
-import { FORM_GROUPS } from './forms.js?v=99c8951fdf';
-import { eikLookup, vatLiveCheck } from './lookup.js?v=99c8951fdf';
-import { linkKep, reportView, signedName, signedToast, signPdf } from './kep.js?v=99c8951fdf';
-import { balanceConfirmation, cashOrder, handoverProtocol, paymentReminder, ZOP_DOCS, ZOP_NOTE, zopDocument } from './letters.js?v=99c8951fdf';
-import { DEFAULT_COUNTRY, placeAutocomplete } from './places.js?v=99c8951fdf';
+} from './core.js?v=f2f9e707fe';
+import { buildPdf, saveFile } from './pdf.js?v=f2f9e707fe';
+import { FORM_GROUPS } from './forms.js?v=f2f9e707fe';
+import { eikLookup, vatLiveCheck } from './lookup.js?v=f2f9e707fe';
+import { linkKep, reportView, signedName, signedToast, signPdf } from './kep.js?v=f2f9e707fe';
+import { balanceConfirmation, cashOrder, handoverProtocol, paymentReminder, ZOP_DOCS, ZOP_NOTE, zopDocument } from './letters.js?v=f2f9e707fe';
+import { DEFAULT_COUNTRY, placeAutocomplete } from './places.js?v=f2f9e707fe';
 
 let shell;
 let main;
@@ -1405,7 +1405,7 @@ function vatResultView(r) {
 function vatCard(record) {
   const box = h('div');
   let stored = null;
-  try { stored = record.vatCheck ? JSON.parse(record.vatCheck) : null; } catch { stored = null; }
+  try { const raw = record.vatCheckData || record.vatCheck; stored = raw ? JSON.parse(raw) : null; } catch { stored = null; }
   const render = (r) => fill(box, vatResultView(r));
   render(stored);
   const run = async (button) => {
@@ -1414,7 +1414,7 @@ function vatCard(record) {
       const r = await api(`/companies/${record.id}/vat-check`, { method: 'POST' });
       render(r);
       const found = find('companies', record.id);
-      if (found && (r.vies?.checked || r.sme?.checked)) { found.vatCheck = JSON.stringify(r); found.vatCheckedAt = r.checkedAt; }
+      if (found && (r.vies?.checked || r.sme?.checked)) { found.vatCheckData = JSON.stringify(r); found.vatCheckedAt = r.checkedAt; }
     } catch (err) {
       fill(box, h('p', { class: 'small text-error' }, err.message));
     }

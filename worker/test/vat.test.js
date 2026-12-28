@@ -103,3 +103,17 @@ test('регистрация по чл. 97а: ДДС номер, без ДДС �
   const good = await call('PUT', '/api/org/settings', { as: 'admin@x.bg', body: { name: 'Нашата ООД', eik: '123456786', vatRegistered: 'По чл. 97а', vatNumber: 'BG123456786' } });
   assert.equal(good.status, 200);
 });
+
+test('при въвеждане и промяна на контрагент ДДС номерът се проверява и резултатът се пази', async () => {
+  const { call } = setup({}, { fetchImpl });
+  const created = await call('POST', '/api/data/companies', { as: 'user@x.bg', body: { name: 'Kunde GmbH', relation: 'Клиент', vatNumber: 'DE811128135' } });
+  assert.equal(created.status, 201);
+  assert.equal(JSON.parse(created.data.vatCheck).vies.valid, true);
+  const changed = await call('PATCH', `/api/data/companies/${created.data.id}`, { as: 'user@x.bg', body: { vatNumber: 'RO999' } });
+  assert.equal(JSON.parse(changed.data.vatCheck).vies.valid, false);
+  const cleared = await call('PATCH', `/api/data/companies/${created.data.id}`, { as: 'user@x.bg', body: { vatNumber: '' } });
+  assert.equal(cleared.data.vatCheck, '');
+  const noPrefix = await call('POST', '/api/data/companies', { as: 'user@x.bg', body: { name: 'Без код', relation: 'Клиент', vatNumber: '123456789' } });
+  assert.equal(noPrefix.status, 201);
+  assert.ok(!noPrefix.data.vatCheck);
+});

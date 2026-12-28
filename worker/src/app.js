@@ -617,6 +617,17 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     });
   }
 
+  // Проверка на ДДС номера при въвеждане на контрагент. Записът не се спира, ако регистърът не отговаря.
+  async function vatCheckFields(vatNumber) {
+    if (!splitVat(vatNumber)) return {};
+    try {
+      const result = await checkVatNumber(fetchImpl, vatNumber, nowIso());
+      return (result.vies || result.sme)?.checked ? { vatCheck: JSON.stringify(result), vatCheckedAt: result.checkedAt } : {};
+    } catch {
+      return {};
+    }
+  }
+
   async function createGeneric(request, entity) {
     const ctx = await orgContext(request, { role: 'editor' });
     if (schema[entity].feature) requireFeature(ctx, schema[entity].feature);
@@ -639,6 +650,7 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     if (entity === 'activities' && !record.assignedTo) record.assignedTo = ctx.user.id;
     if (['companies', 'deals', 'tenders'].includes(entity) && !record.owner) record.owner = ctx.user.id;
     if (entity === 'tenders') record.checklist = JSON.stringify(defaultChecklist());
+    if (entity === 'companies') Object.assign(record, await vatCheckFields(record.vatNumber));
     await ctx.db.create(entity, record);
     await audit(ctx, entity, record.id, 'Създаване');
     await notifyAssignment(ctx, entity, record);
@@ -658,6 +670,10 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     const OPEN = ['Нова', 'Квалифицирана', 'Оферта', 'Преговори'];
     if (entity === 'deals' && values.stage && OPEN.includes(values.stage) && !OPEN.includes(before.stage)) await assertLimit(ctx, 'maxDeals');
     const patch = { ...values, ...derived(entity, values, before), updatedAt: nowIso() };
+    // Нов или променен ДДС номер на контрагент: проверява се веднага (VIES или режим за малки предприятия).
+    if (entity === 'companies' && 'vatNumber' in values && String(values.vatNumber || '') !== String(before.vatNumber || '')) {
+      Object.assign(patch, values.vatNumber ? await vatCheckFields(values.vatNumber) : { vatCheck: '', vatCheckedAt: '' });
+    }
     await ctx.db.update(entity, id, patch);
     await audit(ctx, entity, id, 'Промяна', changed.join(', '));
     const after = { ...before, ...patch };

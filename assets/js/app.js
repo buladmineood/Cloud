@@ -1,13 +1,13 @@
 import {
   addressLine, api, confirmDialog, downloadCsv, emptyState, fatal, field, formatDate, formatTime, formDialog, formValues, h, icon,
   money, mountShell, norm, num, pageHead, parseNum, pill, round2, selectField, setOrg, showError, showFieldErrors, timeAgo, toast, today,
-} from './core.js?v=8e0f6a85e1';
-import { buildPdf, saveFile } from './pdf.js?v=8e0f6a85e1';
-import { FORM_GROUPS } from './forms.js?v=8e0f6a85e1';
-import { eikLookup } from './lookup.js?v=8e0f6a85e1';
-import { linkKep, reportView, signedName, signedToast, signPdf } from './kep.js?v=8e0f6a85e1';
-import { balanceConfirmation, cashOrder, handoverProtocol, paymentReminder, ZOP_DOCS, ZOP_NOTE, zopDocument } from './letters.js?v=8e0f6a85e1';
-import { DEFAULT_COUNTRY, placeAutocomplete } from './places.js?v=8e0f6a85e1';
+} from './core.js?v=99c8951fdf';
+import { buildPdf, saveFile } from './pdf.js?v=99c8951fdf';
+import { FORM_GROUPS } from './forms.js?v=99c8951fdf';
+import { eikLookup, vatLiveCheck } from './lookup.js?v=99c8951fdf';
+import { linkKep, reportView, signedName, signedToast, signPdf } from './kep.js?v=99c8951fdf';
+import { balanceConfirmation, cashOrder, handoverProtocol, paymentReminder, ZOP_DOCS, ZOP_NOTE, zopDocument } from './letters.js?v=99c8951fdf';
+import { DEFAULT_COUNTRY, placeAutocomplete } from './places.js?v=99c8951fdf';
 
 let shell;
 let main;
@@ -181,7 +181,7 @@ async function editRecord(entity, record = null, presets = {}) {
   }
   const fields = h('div', { class: 'form__grid' }, def.columns.filter((c) => !c.system && refAllowed(c)).map((c) => inputFor(entity, c, values[c.name])));
   placeAutocomplete(fields);
-  if (entity === 'companies') eikLookup(fields);
+  if (entity === 'companies') { eikLookup(fields); vatLiveCheck(fields); }
   const saved = await formDialog({
     title: record ? `${def.single}: промяна` : `Нов запис: ${def.single.toLowerCase()}`,
     fields,
@@ -1750,6 +1750,7 @@ function viewSettings() {
     h('div', {}, h('button', { class: 'btn', type: 'submit' }, 'Запазете')));
   placeAutocomplete(form);
   eikLookup(form);
+  vatLiveCheck(form);
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     alert.replaceChildren();
@@ -1814,6 +1815,7 @@ function companyForm(options, onCreated) {
     h('div', {}, h('button', { class: 'btn', type: 'submit' }, options.freeAllowed || options.platform ? 'Регистрирайте фирмата' : 'Регистрирайте и поискайте абонамент')));
   placeAutocomplete(form);
   eikLookup(form);
+  vatLiveCheck(form);
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     alert.replaceChildren();

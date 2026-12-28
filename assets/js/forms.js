@@ -8,8 +8,8 @@
 //    пълномощно за НАП и НОИ.
 // Протоколите на органите, договорите и пълномощните са с място за подпис. Счетоводните документи са без
 // подпис и печат: те не са задължителни реквизити по Закона за счетоводството.
-import { addressLine, amountWords, field, formatDate, h, money, round2, selectField, today, toast } from './core.js?v=af61cc2861';
-import { checkbox, declarant, download, grid, lines, required, signableDialog as formDialog, signerFields, textarea } from './letters.js?v=af61cc2861';
+import { addressLine, amountWords, api, field, formatDate, h, money, round2, selectField, today, toast } from './core.js?v=8e0f6a85e1';
+import { checkbox, declarant, download, grid, lines, required, signableDialog as formDialog, signerFields, textarea } from './letters.js?v=8e0f6a85e1';
 
 const year = () => String(Number(today().slice(0, 4)) - 1);
 const companyOptions = (env, empty = 'Изберете контрагент…') => [['', empty], ...[...env.companies].sort((a, b) => a.name.localeCompare(b.name, 'bg')).map((c) => [c.id, c.name])];
@@ -595,6 +595,226 @@ const ACC = {
   },
 };
 
+// ============================ ДДС: чл. 97а и доставки в ЕС ============================
+
+const REVERSE = /чл\.\s*21,?\s*ал\.\s*2|обратно начисляване|reverse charge/i;
+const ICS = /чл\.\s*53|вътреобщностна/i;
+const JOURNAL_CODE = { 'Фактура': '01', 'Дебитно известие': '02', 'Кредитно известие': '03', 'Протокол по чл. 117': '09' };
+const monthOptions = () => {
+  const out = [];
+  const d = new Date(`${today().slice(0, 7)}-01T12:00:00Z`);
+  for (let i = 0; i < 13; i++) {
+    const v = d.toISOString().slice(0, 7);
+    out.push([v, `${v.slice(5, 7)}.${v.slice(0, 4)}`]);
+    d.setUTCMonth(d.getUTCMonth() - 1);
+  }
+  return out;
+};
+// По подразбиране — предходният месец (декларира се до 14-о число на текущия).
+const lastMonth = () => monthOptions()[1][0];
+const deadline14 = (month) => {
+  const d = new Date(`${month}-01T12:00:00Z`);
+  d.setUTCMonth(d.getUTCMonth() + 1);
+  return `${d.toISOString().slice(0, 8)}14`;
+};
+const issuedIn = (env, month, types) => env.documents.filter((d) => d.number && d.docStatus !== 'Чернова' && types.includes(d.docType) && d.issueDate.startsWith(month));
+const eur = (d, k) => d[`${k}Eur`] ?? d[k];
+const isoDays = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
+
+const VAT = {
+  async monthly(env) {
+    const c = env.company;
+    done(await formDialog({
+      title: 'Месечна справка по ДДС (чл. 97а)',
+      fields: [grid(selectField({ name: 'month', label: 'Месец', options: monthOptions(), value: lastMonth() }))],
+      submitLabel: 'Изтеглете PDF',
+      onSubmit: async (v) => {
+        const protocols = issuedIn(env, v.month, ['Протокол по чл. 117']).filter((d) => d.docStatus !== 'Анулиран');
+        const services = issuedIn(env, v.month, ['Фактура', 'Дебитно известие', 'Кредитно известие']).filter((d) => d.docStatus !== 'Анулиран' && REVERSE.test(d.vatExemptReason || ''));
+        const vatDue = round2(protocols.reduce((s, d) => s + eur(d, 'vatAmount'), 0));
+        const late = protocols.filter((d) => isoDays(d.taxEventDate || d.sourceDocDate || d.issueDate, d.issueDate) > 15);
+        const due = deadline14(v.month);
+        await download({
+          title: 'Месечна справка по ДДС', subtitle: `за ${v.month.slice(5)}.${v.month.slice(0, 4)} — ${c.vatRegistered === 'По чл. 97а' ? 'регистрация по чл. 97а ЗДДС' : 'самоначислен ДДС и услуги в ЕС'}`, issuer: c, logo: await env.logo(),
+          blocks: [
+            { h: '1. Получени услуги — протоколи по чл. 117 ЗДДС (самоначисляване)' },
+            protocols.length
+              ? { table: {
+                cols: [{ label: '№', w: 14 }, { label: 'Дата', w: 11 }, { label: 'Доставчик', w: 21 }, { label: 'ДДС №', w: 14 }, { label: 'Фактура на доставчика', w: 16 }, { label: 'Основа', w: 12, right: true }, { label: 'ДДС', w: 12, right: true }],
+                rows: protocols.map((d) => [d.number, d.issueDate.split('-').reverse().join('.'), d.companyName, d.buyer?.vatNumber || '', `${d.sourceDocNumber || ''} / ${d.sourceDocDate ? d.sourceDocDate.split('-').reverse().join('.') : ''}`, money(eur(d, 'subtotal')), money(eur(d, 'vatAmount'))]),
+                foot: [['Общо', '', '', '', '', money(round2(protocols.reduce((s, d) => s + eur(d, 'subtotal'), 0))), money(vatDue)]],
+              } }
+              : { p: 'Няма протоколи за месеца.', muted: true },
+            late.length > 0 && { p: `Внимание: ${late.map((d) => d.number).join(', ')} — издаден(и) повече от 15 дни след датата на данъчното събитие (чл. 117, ал. 2 ЗДДС). Проверете изискуемостта.`, bold: true },
+            { kv: [
+              ['ДДС за внасяне', `${money(vatDue)} (${amountWords(vatDue)})`, true],
+              ['Право на данъчен кредит', c.vatRegistered === 'По чл. 97а' ? 'Няма — регистрацията само по чл. 97а не дава право на данъчен кредит.' : 'По общия ред, ако са изпълнени условията на чл. 69 – 73 ЗДДС.'],
+            ] },
+            { h: '2. Предоставени услуги в друга държава членка (чл. 21, ал. 2 ЗДДС) — за VIES декларацията' },
+            services.length
+              ? { table: {
+                cols: [{ label: 'Документ', w: 22 }, { label: 'Дата', w: 12 }, { label: 'Клиент', w: 30 }, { label: 'ДДС № на клиента', w: 20 }, { label: 'Основа', w: 16, right: true }],
+                rows: services.map((d) => [`${d.docType} ${d.number}`, d.issueDate.split('-').reverse().join('.'), d.companyName, `${d.buyer?.vatNumber || '—'}${d.buyer?.vies?.valid ? ' ✓ VIES' : ''}`, money(eur(d, 'subtotal'))]),
+              } }
+              : { p: 'Няма услуги по чл. 21, ал. 2 за месеца.', muted: true },
+            { h: '3. Срокове' },
+            { list: [
+              `Справка-декларация и дневниците за покупки и продажби — до ${formatDate(due)} включително, и при липса на операции.`,
+              `Внасяне на ДДС за внасяне — до ${formatDate(due)}.`,
+              services.length ? `VIES декларация за услугите по чл. 21, ал. 2 — до ${formatDate(due)}.` : 'VIES декларация — само ако има предоставени услуги в ЕС.',
+              'Протокол по чл. 117 — до 15 дни от датата, на която данъкът е станал изискуем.',
+            ], numbered: false },
+          ],
+          date: today(), place: c.city, signatures: [{ label: 'Съставил', name: env.userName }],
+        }, `Справка ДДС 97а ${v.month}`);
+      },
+    }));
+  },
+
+  async vies(env) {
+    const c = env.company;
+    done(await formDialog({
+      title: 'Справка за VIES декларацията',
+      fields: [grid(selectField({ name: 'month', label: 'Месец', options: monthOptions(), value: lastMonth() }))],
+      submitLabel: 'Изтеглете PDF',
+      onSubmit: async (v) => {
+        const docs = issuedIn(env, v.month, ['Фактура', 'Дебитно известие', 'Кредитно известие'])
+          .filter((d) => d.docStatus !== 'Анулиран' && (REVERSE.test(d.vatExemptReason || '') || ICS.test(d.vatExemptReason || '')));
+        if (!docs.length) throw new Error('Няма документи с обратно начисляване (чл. 21, ал. 2) или вътреобщностна доставка (чл. 53) за месеца.');
+        // VIES декларацията е по клиент (ДДС номер) и вид: стоки / услуги.
+        const groups = new Map();
+        for (const d of docs) {
+          const kind = ICS.test(d.vatExemptReason || '') ? 'стоки (ВОД)' : 'услуги';
+          const key = `${(d.buyer?.vatNumber || '').toUpperCase()}|${kind}`;
+          const g = groups.get(key) || { vat: d.buyer?.vatNumber || '—', name: d.companyName, kind, base: 0, docs: [], vies: d.buyer?.vies };
+          g.base = round2(g.base + eur(d, 'subtotal'));
+          g.docs.push(d.number);
+          groups.set(key, g);
+        }
+        const rows = [...groups.values()];
+        await download({
+          title: 'Справка за VIES декларацията', subtitle: `за ${v.month.slice(5)}.${v.month.slice(0, 4)} г. — срок ${formatDate(deadline14(v.month))}`, issuer: c, logo: await env.logo(),
+          blocks: [
+            { table: {
+              cols: [{ label: '№', w: 5 }, { label: 'ДДС № на клиента', w: 19 }, { label: 'Клиент', w: 28 }, { label: 'Вид', w: 13 }, { label: 'Документи', w: 21 }, { label: 'Основа (EUR)', w: 14, right: true }],
+              rows: rows.map((g, i) => [i + 1, `${g.vat}${g.vies?.valid ? ' ✓' : g.vies?.unchecked ? ' ?' : ''}`, g.name, g.kind, g.docs.join(', '), money(g.base)]),
+              foot: [['', '', 'Общо', '', `${docs.length} бр.`, money(round2(rows.reduce((s, g) => s + g.base, 0)))]],
+            } },
+            { p: '✓ — ДДС номерът е проверен като валиден във VIES при издаването на документа; ? — VIES не отговаряше. Сумите са в евро; кредитните известия са с минус.', muted: true },
+          ],
+          date: today(), place: c.city, signatures: [{ label: 'Съставил', name: env.userName }],
+        }, `Справка VIES ${v.month}`);
+      },
+    }));
+  },
+
+  async journal(env) {
+    const c = env.company;
+    done(await formDialog({
+      title: 'Справка за дневника за продажбите',
+      fields: [grid(selectField({ name: 'month', label: 'Месец', options: monthOptions(), value: lastMonth() }))],
+      submitLabel: 'Изтеглете PDF',
+      onSubmit: async (v) => {
+        const docs = issuedIn(env, v.month, Object.keys(JOURNAL_CODE)).sort((a, b) => a.number.localeCompare(b.number));
+        if (!docs.length) throw new Error('Няма издадени документи за месеца.');
+        const live = docs.filter((d) => d.docStatus !== 'Анулиран');
+        const sum = (k) => round2(live.reduce((s, d) => s + eur(d, k), 0));
+        await download({
+          title: 'Справка за дневника за продажбите', subtitle: `за ${v.month.slice(5)}.${v.month.slice(0, 4)} г.`, issuer: c, logo: await env.logo(),
+          blocks: [
+            { table: {
+              cols: [{ label: 'Код', w: 6 }, { label: '№', w: 13 }, { label: 'Дата', w: 10 }, { label: 'Контрагент', w: 22 }, { label: 'ДДС № / ЕИК', w: 15 }, { label: 'Основание', w: 12 }, { label: 'Основа', w: 11, right: true }, { label: 'ДДС', w: 11, right: true }],
+              rows: docs.map((d) => [JOURNAL_CODE[d.docType], d.number, d.issueDate.split('-').reverse().join('.'), `${d.companyName}${d.docStatus === 'Анулиран' ? ' (АНУЛИРАН)' : ''}`, d.buyer?.vatNumber || d.buyer?.eik || '', (d.vatExemptReason || '').replace(/ от ЗДДС.*$/, '').slice(0, 24),
+                ...(d.docStatus === 'Анулиран' ? ['—', '—'] : [money(eur(d, 'subtotal')), money(eur(d, 'vatAmount'))])]),
+              foot: [['', `${live.length} бр.`, '', 'Общо (без анулираните)', '', '', money(sum('subtotal')), money(sum('vatAmount'))]],
+            } },
+            { p: 'Кодове на документите: 01 — фактура, 02 — дебитно известие, 03 — кредитно известие, 09 — протокол по чл. 117 ЗДДС. Справката е за сверка; дневникът и справка-декларацията се подават в портала на НАП.', muted: true },
+          ],
+          date: today(), place: c.city, signatures: [{ label: 'Съставил', name: env.userName }],
+        }, `Дневник продажби справка ${v.month}`);
+      },
+    }));
+  },
+
+  async checklist(env) {
+    const c = env.company;
+    done(await formDialog({
+      title: 'Контролен лист: регистрация по чл. 97а ЗДДС',
+      fields: [h('p', { class: 'small muted' }, 'Помощен документ с данните на фирмата, задълженията и сроковете. Заявленията за регистрация и дерегистрация се подават по образеца на НАП, електронно с КЕП.')],
+      submitLabel: 'Изтеглете PDF',
+      onSubmit: async () => {
+        await download({
+          title: 'Контролен лист', subtitle: 'регистрация по чл. 97а от Закона за данък върху добавената стойност', issuer: c, logo: await env.logo(),
+          blocks: [
+            { kv: [['Фирма', `${c.name}, ЕИК ${c.eik}`, true], ['Регистрация по ДДС', c.vatRegistered === 'По чл. 97а' ? `по чл. 97а, ДДС № ${c.vatNumber}` : c.vatRegistered === 'Да' ? `обща, ДДС № ${c.vatNumber}` : 'няма']] },
+            { h: 'Кога регистрацията е задължителна' },
+            { list: [
+              'Ал. 1: получавате облагаема услуга с място на изпълнение в България от доставчик, установен в друга държава (ЕС или трета), за която данъкът е изискуем от получателя по чл. 82, ал. 2 ЗДДС — напр. реклама, софтуер, консултации, платформи.',
+              'Ал. 2: предоставяте услуга с място на изпълнение в друга държава членка по чл. 21, ал. 2 ЗДДС на данъчно задължено лице там (данъкът е дължим от получателя).',
+              'Регистрацията не зависи от оборота. Отделно се следи прагът за задължителна обща регистрация по чл. 96 ЗДДС.',
+            ] },
+            { h: 'Регистрация' },
+            { list: [
+              'Заявление за регистрация по образец на НАП — не по-късно от 7 дни преди датата, на която данъкът става изискуем (проверете актуалния текст на чл. 97а ЗДДС).',
+              'Подготвя се: договор, поръчка или фактура на доставчика/клиента; наименование, адрес и ДДС номер на чуждестранния контрагент (проверен във VIES); пълномощно, ако заявлението се подава от представител.',
+              'Подаване: портал за електронни услуги на НАП с КЕП или в ТД на НАП.',
+            ] },
+            { h: 'След регистрация — всеки месец' },
+            { list: [
+              'Протокол по чл. 117 ЗДДС за всяка получена услуга — до 15 дни от датата, на която данъкът е станал изискуем (Документи и бланки → Протокол по чл. 117).',
+              'Фактура без ДДС за услуга по чл. 21, ал. 2 с основание „чл. 21, ал. 2 от ЗДДС – обратно начисляване“; ДДС номерът на клиента се проверява във VIES при издаването.',
+              'Справка-декларация и дневници за покупки и продажби — до 14-о число на следващия месец, и при липса на операции.',
+              'Внасяне на ДДС по протоколите — до 14-о число на следващия месец.',
+              'VIES декларация — до 14-о число, ако има предоставени услуги по чл. 21, ал. 2.',
+              'Регистрацията само по чл. 97а не дава право на данъчен кредит: самоначисленият ДДС се внася.',
+            ] },
+            { h: 'Дерегистрация' },
+            { list: [
+              'Когато вече няма основание за регистрация, се подава заявление за дерегистрация по образец на НАП (чл. 108 ЗДДС); НАП издава акт за дерегистрация или отказ.',
+              'Преди това: подадени всички справки-декларации и дневници, внесен целият ДДС, издадени всички протоколи по чл. 117.',
+              'Проверете актуалния текст на чл. 108 ЗДДС и условията за срок след регистрацията.',
+            ] },
+          ],
+          date: today(), place: c.city, signatures: [{ label: 'Съставил', name: env.userName }],
+        }, 'Контролен лист чл. 97а ЗДДС');
+      },
+    }));
+  },
+
+  // Масова проверка на ДДС номерата на всички контрагенти (VIES / режим за малки предприятия), с отчет.
+  async bulkCheck(env) {
+    const list = env.companies.filter((x) => /^[A-Za-z]{2}/.test(String(x.vatNumber || '').trim()));
+    if (!list.length) { toast('Няма контрагенти с ДДС номер с код на държава.', 'error'); return; }
+    done(await formDialog({
+      title: 'Проверка на ДДС номерата на контрагентите',
+      fields: [h('p', { class: 'small' }, `Ще бъдат проверени ${list.length} ДДС номера във VIES и в регистъра на ЕК за малките предприятия. Резултатът се записва при всеки контрагент и се дава като PDF отчет.`)],
+      submitLabel: 'Проверете и изтеглете PDF',
+      onSubmit: async () => {
+        const rows = [];
+        for (const [i, co] of list.entries()) {
+          let r;
+          try { r = await api(`/companies/${co.id}/vat-check`, { method: 'POST' }); } catch (err) { r = { number: co.vatNumber, error: err.message }; }
+          const res = r.vies || r.sme || {};
+          rows.push([i + 1, co.name, r.number || co.vatNumber, r.kind === 'sme' ? 'SME' : 'VIES',
+            res.checked ? (res.valid ? 'валиден' : 'НЕВАЛИДЕН') : `не е проверен: ${res.error || r.error || ''}`.slice(0, 60), res.name || '']);
+          await new Promise((ok) => setTimeout(ok, 350));
+        }
+        const bad = rows.filter((r) => r[4] === 'НЕВАЛИДЕН').length;
+        await download({
+          title: 'Проверка на ДДС номерата', subtitle: `на контрагентите към ${formatDate(today())}`, issuer: env.company, logo: await env.logo(),
+          blocks: [
+            { kv: [['Проверени', String(rows.length)], ['Невалидни', String(bad), bad > 0]] },
+            { table: { cols: [{ label: '№', w: 5 }, { label: 'Контрагент', w: 27 }, { label: 'ДДС №', w: 17 }, { label: 'Регистър', w: 9 }, { label: 'Резултат', w: 18 }, { label: 'Име в регистъра', w: 24 }], rows } },
+            { p: 'VIES — системата на ЕК за проверка на ДДС номерата в ЕС; SME — регистърът на ЕК за малките предприятия, освободени по чл. 284 от Директива 2006/112/ЕО (номера „…EX“).', muted: true },
+          ],
+          date: today(), place: env.company.city, signatures: [{ label: 'Съставил', name: env.userName }],
+        }, `Проверка ДДС номера ${today()}`);
+      },
+    }));
+  },
+};
+
+
 // Бланките, групирани за раздела „Документи и бланки“. run(env) отваря диалога.
 export const FORM_GROUPS = [
   { key: 'tz', title: 'Търговски закон (ТЗ)', note: 'Решенията и протоколите се подписват собственоръчно и се пазят в книгата на дружеството. Обстоятелствата, които подлежат на вписване (напр. нов управител или адрес), се заявяват в Търговския регистър.', items: [
@@ -610,6 +830,13 @@ export const FORM_GROUPS = [
     { title: 'Протокол от заседание на УС', hint: 'решения на управителния съвет', run: NGO.boardDecision },
     { title: 'Заявление за членство', hint: 'до управителния съвет', run: NGO.membership },
     { title: 'Годишен доклад за дейността', hint: 'дейности, резултати, финанси', run: NGO.annualReport },
+  ] },
+  { key: 'vat', title: 'ДДС: чл. 97а, услуги и доставки в ЕС', note: 'Справките са за подготовка и сверка. Заявленията за регистрация и дерегистрация, справка-декларацията, дневниците и VIES декларацията се подават в портала на НАП с КЕП. ДДС номерата на контрагентите се проверяват автоматично във VIES и в регистъра на ЕК за малките предприятия (SME). Сроковете са по действащия ЗДДС — проверете актуалния текст при промени.', items: [
+    { title: 'Месечна справка по ДДС (чл. 97а)', hint: 'протоколи по чл. 117, ДДС за внасяне, срокове', run: VAT.monthly },
+    { title: 'Справка за VIES декларацията', hint: 'услуги по чл. 21, ал. 2 и ВОД по клиенти', run: VAT.vies },
+    { title: 'Справка за дневника за продажбите', hint: 'документи с кодове 01, 02, 03, 09', run: VAT.journal },
+    { title: 'Контролен лист: регистрация по чл. 97а', hint: 'кога, документи, срокове, дерегистрация', run: VAT.checklist },
+    { title: 'Проверка на ДДС номерата (VIES и SME)', hint: 'всички контрагенти, с отчет', run: VAT.bulkCheck },
   ] },
   { key: 'acc', title: 'За счетоводители', note: 'Подписът и печатът не са задължителни реквизити на счетоводните документи, затова те са без места за подпис и печат. Договорът и пълномощното се подписват от страните.', items: [
     { title: 'Протокол за предаване на документи', hint: 'от клиента към счетоводителя за период', run: ACC.handoverDocs },

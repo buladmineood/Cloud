@@ -137,3 +137,75 @@ export async function lookupCompany(fetchImpl, eik, nowIso, options) {
     vatAddress: vat?.address || '',
   };
 }
+
+// --- Проверка на ДДС регистрации в ЕС ---
+// VIES (REST): дали ДДС номерът е валиден в държавата членка, с име и адрес, ако държавата ги дава.
+// SME (SOAP, официалната услуга на ЕК по WSDL): номерата „…EX“ по режима за малки предприятия (чл. 284
+// от Директива 2006/112/ЕО) — в коя държава е установено предприятието и в кои е освободено.
+export const EU_STATES = ['AT', 'BE', 'BG', 'CY', 'CZ', 'DE', 'DK', 'EE', 'EL', 'ES', 'FI', 'FR', 'HR', 'HU', 'IE', 'IT', 'LT', 'LU', 'LV', 'MT', 'NL', 'PL', 'PT', 'RO', 'SE', 'SI', 'SK'];
+export const VIES_REST = 'https://ec.europa.eu/taxation_customs/vies/rest-api/ms/';
+export const SME_SOAP = 'https://ec.europa.eu/taxation_customs/sme-verification/services/smeVerificationService';
+export const SME_PORTAL = 'https://ec.europa.eu/taxation_customs/sme-verification/#/sme-verification';
+export const VIES_PORTAL = 'https://ec.europa.eu/taxation_customs/vies/#/vat-validation';
+
+// „DE 123 456 789“ → { country: 'DE', number: '123456789', full: 'DE123456789', sme: false }. Гърция е EL (не GR).
+export function splitVat(value) {
+  const s = String(value || '').replace(/[\s.\-/]/g, '').toUpperCase().replace(/^GR/, 'EL');
+  const m = s.match(/^([A-Z]{2})([0-9A-Z+*]{2,14})$/);
+  if (!m || !EU_STATES.includes(m[1])) return null;
+  return { country: m[1], number: m[2], full: `${m[1]}${m[2]}`, sme: /EX$/.test(m[2]) };
+}
+
+export async function checkVies(fetchImpl, vat) {
+  const v = splitVat(vat);
+  if (!v) return { checked: false, error: 'Номерът не започва с код на държава от ЕС (напр. BG, DE, RO).' };
+  try {
+    const res = await fetchImpl(`${VIES_REST}${v.country}/vat/${encodeURIComponent(v.number)}`, { headers: { accept: 'application/json' } });
+    if (!res.ok) return { checked: false, number: v.full, error: `VIES отговори с ${res.status}` };
+    const d = await res.json();
+    if (d.userError && !['VALID', 'INVALID'].includes(d.userError)) return { checked: false, number: v.full, error: `VIES: ${d.userError === 'MS_UNAVAILABLE' ? 'услугата на държавата не е достъпна в момента' : d.userError}` };
+    const clean = (x) => (x && x !== '---' ? String(x).replace(/\s+/g, ' ').trim() : '');
+    return { checked: true, valid: !!d.isValid, number: v.full, name: clean(d.name), address: clean(d.address), at: d.requestDate || '' };
+  } catch (err) {
+    return { checked: false, number: v.full, error: `VIES не отговаря (${err.message})` };
+  }
+}
+
+const xmlEsc = (s) => String(s).replace(/[<>&'"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[c]));
+const xmlTag = (xml, tag) => (xml.match(new RegExp(`<(?:\\w+:)?${tag}>([^<]*)</(?:\\w+:)?${tag}>`)) || [])[1] || '';
+
+export async function checkSme(fetchImpl, value, memberStates) {
+  const v = splitVat(value);
+  if (!v || !v.sme) return { checked: false, error: 'Номерът по режима за малки предприятия завършва на „EX“ (напр. BG123456789EX).' };
+  const states = (memberStates?.length ? memberStates : EU_STATES.filter((c) => c !== v.country)).slice(0, 30);
+  const body = `<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:typ="urn:ec.europa.eu:taxud:sow:services:smeVerification:types"><soapenv:Body><typ:SmeRequest><typ:number>${xmlEsc(v.full)}</typ:number><typ:msOfExemption>${states.map((c) => `<typ:msCode>${c}</typ:msCode>`).join('')}</typ:msOfExemption></typ:SmeRequest></soapenv:Body></soapenv:Envelope>`;
+  try {
+    const res = await fetchImpl(SME_SOAP, { method: 'POST', headers: { 'content-type': 'text/xml; charset=utf-8', SOAPAction: '""' }, body });
+    const xml = await res.text();
+    const fault = (xml.match(/<faultstring>([^<]*)</) || [])[1];
+    if (fault) {
+      if (/SOW-ERR-2800/.test(fault)) return { checked: true, valid: false, number: v.full, error: 'Номерът не е във формата по режима за малки предприятия.' };
+      if (/SOW-ERR-2600/.test(fault)) return { checked: true, valid: false, number: v.full };
+      return { checked: false, number: v.full, error: `Услугата на ЕК: ${fault.replace(/^.*SOAPFaultException:\s*/, '').slice(0, 160)}` };
+    }
+    const exemptions = [...xml.matchAll(/<(?:\w+:)?memberState>([\s\S]*?)<\/(?:\w+:)?memberState>/g)].map((m) => ({
+      country: xmlTag(m[1], 'msCode'), name: xmlTag(m[1], 'name'), granted: xmlTag(m[1], 'exemptionGranted') === 'true',
+    }));
+    const name = xmlTag(xml, 'nameContent') || [xmlTag(xml, 'firstName'), xmlTag(xml, 'lastName')].filter(Boolean).join(' ');
+    return {
+      checked: true, valid: xmlTag(xml, 'valid') === 'true', number: v.full, established: xmlTag(xml, 'msOfEstablishment'),
+      name, address: xmlTag(xml, 'addressContent'), exemptIn: exemptions.filter((e) => e.granted).map((e) => e.country), at: xmlTag(xml, 'requestDate'),
+    };
+  } catch (err) {
+    return { checked: false, number: v.full, error: `Услугата на ЕК не отговаря (${err.message})` };
+  }
+}
+
+// Проверка на ДДС номер: VIES за обикновените, SME за „EX“.
+export async function checkVatNumber(fetchImpl, value, nowIso) {
+  const v = splitVat(value);
+  if (!v) return { number: String(value || ''), kind: '', checkedAt: nowIso, vies: { checked: false, error: 'Номерът не започва с код на държава от ЕС.' } };
+  return v.sme
+    ? { number: v.full, kind: 'sme', checkedAt: nowIso, sme: await checkSme(fetchImpl, v.full) }
+    : { number: v.full, kind: 'vies', checkedAt: nowIso, vies: await checkVies(fetchImpl, v.full) };
+}

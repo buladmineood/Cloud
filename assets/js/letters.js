@@ -4,9 +4,9 @@
 //  • по ЗСч — приемо-предавателен протокол, потвърждение на салдо, покана за плащане, касови ордери.
 // Документите по ЗОП са проекти: ако възложителят е дал образец, се ползва неговият. Подписват се с КЕП
 // и се подават само в ЦАИС ЕОП.
-import { addressLine, amountWords, field, formatDate, formDialog, h, money, round2, selectField, today, toast } from './core.js?v=af61cc2861';
-import { buildLetter, saveFile } from './pdf.js?v=af61cc2861';
-import { signedName, signedToast, signPdf } from './kep.js?v=af61cc2861';
+import { addressLine, amountWords, field, formatDate, formDialog, h, money, round2, selectField, today, toast } from './core.js?v=8e0f6a85e1';
+import { buildLetter, saveFile } from './pdf.js?v=8e0f6a85e1';
+import { signedName, signedToast, signPdf } from './kep.js?v=8e0f6a85e1';
 
 // Указанията къде и как се подават документите се показват в портала, а не в самите документи.
 export const ZOP_NOTE = 'Проект с данните на фирмата и поръчката. Ако възложителят е предоставил образец, използвайте неговия. Документите се подписват с КЕП и се подават само в ЦАИС ЕОП (app.eop.bg).';
@@ -103,7 +103,7 @@ const ZOP_BUILDERS = {
       fields: [grid(
         selectField({ name: 'source', label: 'Цени от', options: [['', `Стойността в поръчката (${t.offerValue ? money(t.offerValue) : 'не е въведена'})`], ...offers.map((d) => [d.id, `Оферта ${d.number || 'чернова'} · ${money(d.subtotal, d.currency)} без ДДС`])], value: offers[0]?.id || '', wrapClass: 'full' }),
         field({ name: 'lot', label: 'Обособена позиция', hint: 'ако има', maxlength: 200 }),
-        selectField({ name: 'vatRate', label: 'ДДС', options: [['20', '20%'], ['9', '9%'], ['0', 'без ДДС']], value: c.vatRegistered === 'Не' ? '0' : '20' }),
+        selectField({ name: 'vatRate', label: 'ДДС', options: [['20', '20%'], ['9', '9%'], ['0', 'без ДДС']], value: c.vatRegistered !== 'Да' ? '0' : '20' }),
         ...signerFields(c)),
       h('p', { class: 'small muted' }, 'Ценовото предложение се попълва по образеца на възложителя, ако има такъв. Тук се създава проект със същите данни.')],
       submitLabel: 'Изтеглете PDF',

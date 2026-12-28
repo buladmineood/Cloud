@@ -6,7 +6,7 @@
     "columns": [
       { "name": "name", "label": "Наименование", "kind": "text" },
       { "name": "eik", "label": "ЕИК", "kind": "text", "indexed": true },
-      { "name": "vatRegistered", "label": "Регистрирана по ДДС", "kind": "choice", "choices": ["Да", "Не"] },
+      { "name": "vatRegistered", "label": "Регистрирана по ДДС", "kind": "choice", "choices": ["Да", "Не", "По чл. 97а"] },
       { "name": "vatNumber", "label": "ДДС номер", "kind": "text" },
       { "name": "mol", "label": "МОЛ", "kind": "text" },
       { "name": "country", "label": "Държава", "kind": "text" },
@@ -126,6 +126,8 @@
       { "name": "phone", "label": "Телефон", "kind": "text", "input": "tel", "list": true },
       { "name": "email", "label": "Имейл", "kind": "text", "input": "email" },
       { "name": "website", "label": "Уебсайт", "kind": "text", "input": "url" },
+      { "name": "vatCheck", "label": "Проверка на ДДС номера (VIES/SME)", "kind": "text", "system": true, "hidden": true },
+      { "name": "vatCheckedAt", "label": "ДДС номерът е проверен", "kind": "text", "system": true, "hidden": true },
       { "name": "iban", "label": "IBAN", "kind": "text" },
       { "name": "owner", "label": "Отговорник", "kind": "text", "input": "user", "indexed": true, "list": true },
       { "name": "notes", "label": "Бележки", "kind": "multiline", "wide": true },

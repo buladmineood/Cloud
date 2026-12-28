@@ -1,6 +1,6 @@
 // Създава PDF на оферта или фактура в браузъра с pdf-lib и шрифта Onest (кирилица).
 // Библиотеките (около 1,3 MB) се зареждат само при първото създаване на PDF.
-import { addressLine } from './core.js?v=af61cc2861';
+import { addressLine } from './core.js?v=8e0f6a85e1';
 
 const NAVY = [16, 41, 76];
 const GOLD = [181, 134, 42];
@@ -225,7 +225,9 @@ export async function buildPdf({ doc, seller, buyer, logo, related, issuedBy }) 
   const protocol = doc.docType === PROTOCOL;
   const leftLines = protocol ? [
     [`Основание за начисляване на ДДС: ${doc.vatExemptReason || '—'}`, true],
-    ['Данъкът е начислен от получателя по чл. 117 ЗДДС и се отразява в дневниците за покупки и продажби.'],
+    [seller.vatRegistered === 'По чл. 97а'
+      ? 'Данъкът е начислен от получателя, регистриран по чл. 97а ЗДДС: отразява се в дневника за продажбите и се внася, без право на данъчен кредит.'
+      : 'Данъкът е начислен от получателя по чл. 117 ЗДДС и се отразява в дневниците за покупки и продажби.'],
     doc.notes && [doc.notes],
     [`Съставил: ${issuedBy || ''}`],
   ].filter(Boolean).flatMap(([text, strong]) => wrap(text, 270, 8.5, strong ? fontBold : font).map((line) => [line, strong])) : [
@@ -403,7 +405,7 @@ export async function buildLetter(spec) {
     if (block.list) {
       block.list.filter(Boolean).forEach((item, i) => {
         const marker = block.numbered === false ? '•' : `${i + 1}.`;
-        wrap(item, W - 22, 10).forEach((t, j) => {
+        wrap(String(item).replace(/ г\.\./g, ' г.'), W - 22, 10).forEach((t, j) => {
           need(14);
           if (j === 0) draw(marker, M + 4, y, { size: 10 });
           draw(t, M + 22, y, { size: 10 });

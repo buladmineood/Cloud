@@ -12,7 +12,7 @@ import {
   PLAN_NUMBERS, usageOf,
 } from './plans.js';
 import { CATEGORIES, EOP_FILE, EOP_SOURCE, eopUrl, filterNotices, importStep, REGIONS, stillOpen } from './eop.js';
-import { isEik, lookupCompany } from './registry.js';
+import { checkVatNumber, checkVies, isEik, lookupCompany, SME_PORTAL, splitVat, VIES_PORTAL } from './registry.js';
 import {
   BISS_PORTS, buildCms, fromB64, loadServerCert, loadTrustedList, publicReport, signedAttributes, signForBiss, toB64, trustedAkis, TSL_URL, validateChain, verifyBissSignature,
 } from './kep.js';
@@ -29,6 +29,8 @@ const FLOW_TTL = 600;
 const MAX_BODY = 256 * 1024;
 const MAX_LOGO_BYTES = 300 * 1024;
 export const ROLES = ['Администратор', 'Потребител', 'Наблюдател'];
+// Основание за неначисляване при услуга с място на изпълнение в друга държава членка (обратно начисляване).
+const REVERSE_CHARGE = /чл\.\s*21,?\s*ал\.\s*2|обратно начисляване|reverse charge/i;
 const ADMIN = 'Администратор';
 const VIEWER = 'Наблюдател';
 const PLATFORM_ADMIN = 'Администратор на БУЛАДМИН';
@@ -871,6 +873,7 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     const doc = await getDraft(ctx, id);
     const company = ownCompany(ctx.org);
     const lines = parseJson(doc.lines, []);
+    let viesProof = null;
     if (!lines.length) throw new HttpError(422, 'Документът няма редове.');
     if (!company.name || !isValidEik(company.eik)) {
       throw new HttpError(422, 'Попълнете данните на фирмата в „Настройки“ (наименование и ЕИК), преди да издавате документи.');
@@ -879,15 +882,26 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     if (!buyer || buyer.orgId !== ctx.org.id) throw new HttpError(422, 'Контрагентът вече не съществува.');
     if (TAX_DOCS.includes(doc.docType)) {
       if (!buyer.address && !buyer.city) throw new HttpError(422, 'Попълнете адреса на контрагента, преди да издадете фактура.');
-      if (doc.docType !== 'Протокол по чл. 117' && company.vatRegistered === 'Не' && lines.some((l) => l.vatRate > 0)) {
-        throw new HttpError(422, 'Фирмата не е регистрирана по ДДС: всички редове трябва да са с 0% ДДС.');
+      if (doc.docType !== 'Протокол по чл. 117' && company.vatRegistered !== 'Да' && lines.some((l) => l.vatRate > 0)) {
+        throw new HttpError(422, company.vatRegistered === 'По чл. 97а'
+          ? 'Фирмата е регистрирана само по чл. 97а ЗДДС: регистрацията е за получените и предоставените услуги в ЕС, затова във фактурите не се начислява ДДС (всички редове с 0% и основание).'
+          : 'Фирмата не е регистрирана по ДДС: всички редове трябва да са с 0% ДДС.');
+      }
+      // Обратно начисляване при услуга към клиент от друга държава членка (чл. 21, ал. 2 ЗДДС): клиентът трябва
+      // да е данъчно задължено лице с валиден ДДС номер във VIES към датата на издаване.
+      if (doc.docType !== 'Протокол по чл. 117' && REVERSE_CHARGE.test(doc.vatExemptReason || '')) {
+        const vat = splitVat(buyer.vatNumber);
+        if (!vat || vat.country === 'BG') throw new HttpError(422, 'За обратно начисляване (чл. 21, ал. 2 ЗДДС) въведете ДДС номера на клиента от другата държава членка (напр. DE123456789).');
+        const vies = await checkVies(fetchImpl, vat.full);
+        if (vies.checked && !vies.valid) throw new HttpError(422, `ДДС номерът ${vat.full} не е валиден във VIES към днес: клиентът не може да се третира като данъчно задължено лице и обратно начисляване не се прилага.`);
+        viesProof = vies.checked ? { number: vat.full, valid: true, name: vies.name, at: vies.at || nowIso() } : { number: vat.full, unchecked: vies.error };
       }
       if (doc.docType === 'Протокол по чл. 117') {
-        if (company.vatRegistered !== 'Да') throw new HttpError(422, 'Протокол по чл. 117 ЗДДС издава само фирма, регистрирана по ДДС.');
+        if (!['Да', 'По чл. 97а'].includes(company.vatRegistered)) throw new HttpError(422, 'Протокол по чл. 117 ЗДДС издава само фирма, регистрирана по ДДС (обща регистрация или по чл. 97а).');
         if (!doc.vatExemptReason) throw new HttpError(422, 'Посочете основанието за начисляване на ДДС, например „чл. 82, ал. 2 от ЗДДС“.');
       } else if (lines.some((l) => l.vatRate === 0) && !doc.vatExemptReason) {
-        throw new HttpError(422, company.vatRegistered === 'Не'
-          ? 'Посочете основание за неначисляване на ДДС, например „чл. 113, ал. 9 от ЗДДС“.'
+        throw new HttpError(422, company.vatRegistered !== 'Да'
+          ? 'Посочете основание за неначисляване на ДДС, например „чл. 113, ал. 9 от ЗДДС“ или „чл. 21, ал. 2 от ЗДДС – обратно начисляване“.'
           : 'При ставка 0% посочете основание за неначисляване на ДДС.');
       }
     }
@@ -904,6 +918,8 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
       buyer: JSON.stringify({
         name: buyer.name, eik: buyer.eik, vatNumber: buyer.vatNumber, mol: buyer.mol,
         country: buyer.country, city: buyer.city, postcode: buyer.postcode, region: buyer.region, address: buyer.address,
+        // Доказателство, че ДДС номерът е бил валиден във VIES при издаването (обратно начисляване).
+        ...(viesProof ? { vies: viesProof } : {}),
       }),
       // Доставчикът към момента на издаване, с избраната банкова сметка.
       seller: JSON.stringify(sellerWithAccount(company, doc.bankAccount)),
@@ -1151,6 +1167,27 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     const token = path.split('/').pop();
     if (!env.ACME_THUMBPRINT || !/^[\w-]{10,}$/.test(token)) return new Response('Not found', { status: 404 });
     return new Response(`${token}.${env.ACME_THUMBPRINT}`, { headers: { 'content-type': 'text/plain' } });
+  }
+
+  // Проверка на ДДС номер: VIES (всички държави от ЕС) или режима за малки предприятия (номера „…EX“).
+  async function vatLookup(request, url) {
+    await requireUser(request);
+    const number = clean(url.searchParams.get('number'), 20);
+    if (!splitVat(number)) throw new HttpError(422, 'Въведете ДДС номер с код на държава от ЕС, напр. BG123456789, DE123456789 или BG123456789EX.');
+    return json({ ...(await checkVatNumber(fetchImpl, number, nowIso())), portals: { vies: VIES_PORTAL, sme: SME_PORTAL } });
+  }
+
+  async function companyVatCheck(request, id) {
+    const ctx = await orgContext(request, { role: 'editor' });
+    const company = await getRecord(ctx, 'companies', id);
+    if (!splitVat(company.vatNumber)) throw new HttpError(422, 'Контрагентът няма ДДС номер с код на държава (напр. BG123456789).');
+    const result = await checkVatNumber(fetchImpl, company.vatNumber, nowIso());
+    const r = result.vies || result.sme;
+    if (r.checked) {
+      await ctx.db.update('companies', id, { vatCheck: JSON.stringify(result), vatCheckedAt: result.checkedAt, updatedAt: nowIso() });
+      await audit(ctx, 'companies', id, 'Проверка на ДДС номера', `${result.number}: ${r.valid ? 'валиден' : 'невалиден'} (${result.kind === 'sme' ? 'режим за малки предприятия' : 'VIES'})`);
+    }
+    return json({ ...result, portals: { vies: VIES_PORTAL, sme: SME_PORTAL } });
   }
 
   // Данни за фирма по ЕИК от Търговския регистър (АВ) и VIES. Само за влезли потребители, с кеш за ден,
@@ -1484,8 +1521,8 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     if (!values.name) errors.name = 'Задължително поле.';
     if (!isValidEik(values.eik)) errors.eik = 'Невалиден ЕИК/БУЛСТАТ.';
     values.vatRegistered ||= 'Не';
-    if (!['Да', 'Не'].includes(values.vatRegistered)) errors.vatRegistered = 'Изберете.';
-    if (values.vatRegistered === 'Да' && !/^BG\d{9,10}$/.test(values.vatNumber)) errors.vatNumber = 'ДДС номерът е BG и 9 или 10 цифри.';
+    if (!['Да', 'Не', 'По чл. 97а'].includes(values.vatRegistered)) errors.vatRegistered = 'Изберете.';
+    if (values.vatRegistered !== 'Не' && !/^BG\d{9,10}$/.test(values.vatNumber)) errors.vatNumber = 'ДДС номерът е BG и 9 или 10 цифри.';
     if (values.invoiceStart && !/^\d{1,10}$/.test(values.invoiceStart)) errors.invoiceStart = 'Цяло положително число.';
     if (values.dueDays && !/^\d{1,3}$/.test(values.dueDays)) errors.dueDays = 'Брой дни.';
     if (values.email && !isValidEmail(values.email)) errors.email = 'Невалиден имейл.';
@@ -2213,6 +2250,8 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     if (method === 'GET' && path === '/api/data') return bootstrap(request);
     if (method === 'GET' && path === '/api/rates') return ecbRate(request, url);
     if (method === 'GET' && path === '/api/lookup/company') return companyLookup(request, url);
+    if (method === 'GET' && path === '/api/lookup/vat') return vatLookup(request, url);
+    if (method === 'POST' && (m = path.match(/^\/api\/companies\/([\w-]{1,40})\/vat-check$/))) return companyVatCheck(request, m[1]);
     if (method === 'GET' && path === '/api/kep/config') return kepConfig();
     if (method === 'POST' && path === '/api/kep/check') return kepCheck(request);
     if (method === 'POST' && path === '/api/kep/prepare') return kepPrepare(request);

@@ -1,13 +1,13 @@
 import {
   addressLine, api, confirmDialog, downloadCsv, emptyState, fatal, field, formatDate, formatTime, formDialog, formValues, h, icon,
   money, mountShell, norm, num, pageHead, parseNum, pill, round2, selectField, setOrg, showError, showFieldErrors, timeAgo, toast, today,
-} from './core.js?v=af61cc2861';
-import { buildPdf, saveFile } from './pdf.js?v=af61cc2861';
-import { FORM_GROUPS } from './forms.js?v=af61cc2861';
-import { eikLookup } from './lookup.js?v=af61cc2861';
-import { linkKep, reportView, signedName, signedToast, signPdf } from './kep.js?v=af61cc2861';
-import { balanceConfirmation, cashOrder, handoverProtocol, paymentReminder, ZOP_DOCS, ZOP_NOTE, zopDocument } from './letters.js?v=af61cc2861';
-import { DEFAULT_COUNTRY, placeAutocomplete } from './places.js?v=af61cc2861';
+} from './core.js?v=8e0f6a85e1';
+import { buildPdf, saveFile } from './pdf.js?v=8e0f6a85e1';
+import { FORM_GROUPS } from './forms.js?v=8e0f6a85e1';
+import { eikLookup } from './lookup.js?v=8e0f6a85e1';
+import { linkKep, reportView, signedName, signedToast, signPdf } from './kep.js?v=8e0f6a85e1';
+import { balanceConfirmation, cashOrder, handoverProtocol, paymentReminder, ZOP_DOCS, ZOP_NOTE, zopDocument } from './letters.js?v=8e0f6a85e1';
+import { DEFAULT_COUNTRY, placeAutocomplete } from './places.js?v=8e0f6a85e1';
 
 let shell;
 let main;
@@ -235,6 +235,18 @@ const outstanding = (d) => round2(Math.abs(d.total) - d.paidAmount);
 // Данни за документите, които се създават само като PDF (letters.js).
 const letterEnv = () => ({ company: data.company, companies: data.companies, documents: data.documents, payments: data.payments, products: data.products, find, logo: logoBytes, userName: me.user.name });
 const PROTOCOL = 'Протокол по чл. 117';
+// Регистрациите, при които се издава протокол по чл. 117 (самоначисляване): обща и по чл. 97а ЗДДС.
+const VAT_SELF = ['Да', 'По чл. 97а'];
+const VAT_STATUS = [['Не', 'Не'], ['Да', 'Да (обща регистрация)'], ['По чл. 97а', 'Само по чл. 97а (услуги от/за ЕС)']];
+// Готови основания за 0% ДДС; полето остава свободен текст.
+const VAT_REASONS = [
+  'чл. 113, ал. 9 от ЗДДС',
+  'чл. 21, ал. 2 от ЗДДС – обратно начисляване',
+  'чл. 53, ал. 1 от ЗДДС – вътреобщностна доставка',
+  'чл. 28 от ЗДДС – износ',
+  'чл. 86, ал. 3 и чл. 21 от ЗДДС – място на изпълнение извън страната',
+  'чл. 39 – 50 от ЗДДС – освободена доставка',
+];
 const PAYABLE = ['Фактура', 'Проформа фактура', 'Дебитно известие'];
 // Равностойност в евро: сумите в документи в чужда валута се превръщат по курса на документа.
 const outstandingEur = (d) => round2((d.totalEur ?? d.total) - (d.paidAmountEur ?? d.paidAmount));
@@ -499,6 +511,7 @@ async function viewRecord(entity, id) {
     side.push(h('section', { class: 'card' }, h('dl', { class: 'details details--stacked' },
       h('dt', {}, 'Оборот без ДДС'), h('dd', { class: 'big-num' }, money(turnover)),
       h('dt', {}, 'Дължимо'), h('dd', { class: `big-num ${due > 0 ? 'text-error' : ''}` }, money(due)))),
+    vatCard(record),
     h('section', { class: 'card stack-tight' },
       h('h2', { class: 'card__title' }, 'Писма (PDF)'),
       h('button', { class: 'btn btn--ghost btn--wide', type: 'button', onclick: () => balanceConfirmation(record, letterEnv()) }, icon('download', 18), 'Потвърждение на салдо'),
@@ -788,7 +801,7 @@ function viewDocuments(query) {
             d.buyer?.eik || '', d.buyer?.vatNumber || '', d.currency, String(d.exchangeRate).replace('.', ','),
             ...[d.subtotal, d.vatAmount, d.total, d.paidAmount, d.subtotalEur, d.vatAmountEur, d.totalEur].map((n) => String(n ?? '').replace('.', ',')), d.docStatus, d.paymentStatus])),
       }, icon('download', 18), 'CSV'),
-      canEdit() && data.company.vatRegistered === 'Да' && h('a', { class: 'btn btn--ghost', href: `#/documents/new?type=${encodeURIComponent(PROTOCOL)}`, title: 'Самоначисляване на ДДС при покупка от чуждестранен доставчик' }, icon('plus', 18), 'Протокол чл. 117'),
+      canEdit() && VAT_SELF.includes(data.company.vatRegistered) && h('a', { class: 'btn btn--ghost', href: `#/documents/new?type=${encodeURIComponent(PROTOCOL)}`, title: 'Самоначисляване на ДДС при покупка от чуждестранен доставчик' }, icon('plus', 18), 'Протокол чл. 117'),
       canEdit() && h('a', { class: 'btn btn--ghost', href: '#/documents/new?type=Оферта' }, icon('plus', 18), 'Оферта'),
       canEdit() && h('a', { class: 'btn', href: '#/documents/new?type=Фактура' }, icon('plus', 18), 'Фактура')),
     h('div', { class: 'toolbar' }, search.el,
@@ -844,7 +857,7 @@ function linesEditor(initial, onChange, currency = () => 'EUR') {
   render();
   const add = h('button', {
     class: 'btn btn--ghost btn--small', type: 'button',
-    onclick: () => { lines.push({ productId: '', name: '', qty: 1, unit: 'бр.', price: '', discount: '', vatRate: data.company.vatRegistered === 'Не' ? 0 : 20 }); render(); onChange(lines); body.lastChild?.querySelector('select')?.focus(); },
+    onclick: () => { lines.push({ productId: '', name: '', qty: 1, unit: 'бр.', price: '', discount: '', vatRate: data.company.vatRegistered !== 'Да' ? 0 : 20 }); render(); onChange(lines); body.lastChild?.querySelector('select')?.focus(); },
   }, icon('plus', 16), 'Добавете ред');
   return {
     el: h('div', { class: 'stack-tight' },
@@ -903,6 +916,15 @@ async function deductAdvance(form, editor) {
   editor.add({ productId: '', name: `Приспадане на аванс по фактура № ${d.number} от ${formatDate(d.issueDate)}`, qty: 1, unit: 'бр.', price: -left, discount: '', vatRate: rate, advanceOf: d.id });
 }
 
+// Падащ списък с предложения към текстово поле (datalist), без да ограничава въведеното.
+function withList(fieldEl, options) {
+  const input = fieldEl.querySelector('input');
+  const id = `${input.id}-list`;
+  input.setAttribute('list', id);
+  fieldEl.append(h('datalist', { id }, options.map((o) => h('option', { value: o }))));
+  return fieldEl;
+}
+
 function documentEditor(doc, query) {
   const docType = doc?.docType || query.get('type') || 'Фактура';
   const values = doc || {
@@ -914,7 +936,7 @@ function documentEditor(doc, query) {
     const deal = find('deals', values.dealId);
     // Документ към сделка е винаги към нейния контрагент.
     if (deal) values.companyId = deal.companyId;
-    if (deal?.amount) values.lines = [{ productId: '', name: deal.dealName, qty: 1, unit: 'бр.', price: deal.amount, discount: '', vatRate: data.company.vatRegistered === 'Не' ? 0 : 20 }];
+    if (deal?.amount) values.lines = [{ productId: '', name: deal.dealName, qty: 1, unit: 'бр.', price: deal.amount, discount: '', vatRate: data.company.vatRegistered !== 'Да' ? 0 : 20 }];
   }
   // Валута, курс и сметка. Другите валути са само при план с тази възможност.
   const canForeign = data.plan.allowCurrencies === 'Да';
@@ -931,7 +953,7 @@ function documentEditor(doc, query) {
   const currentRate = () => (currency === 'EUR' ? 1 : parseNum(rateInput.value));
   const totalsBox = h('div');
   const showTotals = (lines) => totalsBox.replaceChildren(totalsBlock(totalsOf(lines, docType), currency, currentRate(), rateDateInput.value));
-  const editor = linesEditor(values.lines.length ? values.lines : [{ productId: '', name: '', qty: 1, unit: 'бр.', price: '', discount: '', vatRate: data.company.vatRegistered === 'Не' ? 0 : 20 }], showTotals, () => currency);
+  const editor = linesEditor(values.lines.length ? values.lines : [{ productId: '', name: '', qty: 1, unit: 'бр.', price: '', discount: '', vatRate: data.company.vatRegistered !== 'Да' ? 0 : 20 }], showTotals, () => currency);
   const rateField = h('div', { class: 'field', hidden: currency === 'EUR' },
     h('label', { for: 'f-exchangeRate' }, 'Курс: единици валута за 1 EUR ', rateNote),
     h('div', { class: 'row-tight' }, rateInput, h('button', {
@@ -997,7 +1019,7 @@ function documentEditor(doc, query) {
         h('div', { class: 'field' }, h('label', { for: 'f-currency' }, 'Валута',
           !canForeign && h('span', { class: 'field__hint' }, ' (други валути — с платен план)')), currencySelect),
         rateField,
-        field({ name: 'vatExemptReason', label: protocol ? 'Основание за начисляване на ДДС' : 'Основание за 0% ДДС', value: values.vatExemptReason, hint: protocol ? 'напр. чл. 82, ал. 2 или чл. 84 от ЗДДС' : 'при нулева ставка', wrapClass: 'full', maxlength: 255 }),
+        withList(field({ name: 'vatExemptReason', label: protocol ? 'Основание за начисляване на ДДС' : 'Основание за 0% ДДС', value: values.vatExemptReason, hint: protocol ? 'напр. чл. 82, ал. 2 или чл. 84 от ЗДДС' : 'при нулева ставка; при чл. 21, ал. 2 ДДС номерът на клиента се проверява във VIES', wrapClass: 'full', maxlength: 255 }), protocol ? ['чл. 82, ал. 2 от ЗДДС', 'чл. 84 от ЗДДС'] : VAT_REASONS),
         h('div', { class: 'field full' }, h('label', { for: 'f-notes' }, 'Забележки', h('span', { class: 'field__hint' }, ' (по желание)')),
           h('textarea', { id: 'f-notes', name: 'notes', rows: 3, maxlength: 8000 }, values.notes || '')))),
     h('section', { class: 'card stack' }, h('h2', { class: 'card__title' }, 'Редове'), h('div', { 'data-field': 'lines' }, editor.el),
@@ -1361,6 +1383,53 @@ function viewPayments() {
         h('td', { 'data-label': 'Касов ордер' }, p.cashOrder && h('button', { class: 'link-btn', type: 'button', title: 'Изтеглете касовия ордер (PDF)', onclick: () => cashOrder(p, letterEnv()).catch(() => {}) }, p.cashOrder))))))) : emptyState('wallet', 'Няма плащания', 'Плащанията се отбелязват от страницата на издадена фактура.'));
 }
 
+// --- Проверка на ДДС номера на контрагента: VIES или режим за малки предприятия (SME) ---
+
+function vatResultView(r) {
+  if (!r) return h('p', { class: 'small muted' }, 'Още не е проверен.');
+  const res = r.vies || r.sme || {};
+  if (!res.checked) return h('p', { class: 'small text-error' }, res.error || 'Проверката не беше възможна.');
+  const source = r.kind === 'sme' ? 'режим за малки предприятия (ЕК)' : 'VIES';
+  return h('div', { class: 'stack-tight' },
+    h('p', { class: `kep-report__verdict ${res.valid ? 'is-ok' : 'is-bad'}` }, res.valid
+      ? (r.kind === 'sme' ? `✓ Освободено малко предприятие (${res.established || ''})` : '✓ Валиден ДДС номер')
+      : (r.kind === 'sme' ? '✕ Не е регистриран по режима за малки предприятия' : '✕ Невалиден ДДС номер')),
+    h('dl', { class: 'details details--stacked' },
+      h('dt', {}, 'Номер'), h('dd', {}, r.number),
+      res.name && [h('dt', {}, 'Име'), h('dd', {}, res.name)],
+      res.address && [h('dt', {}, 'Адрес'), h('dd', {}, res.address)],
+      r.kind === 'sme' && res.valid && [h('dt', {}, 'Освободено в'), h('dd', {}, res.exemptIn?.length ? res.exemptIn.join(', ') : '—')],
+      h('dt', {}, 'Проверено'), h('dd', {}, `${formatTime(r.checkedAt)} · ${source}`)));
+}
+
+function vatCard(record) {
+  const box = h('div');
+  let stored = null;
+  try { stored = record.vatCheck ? JSON.parse(record.vatCheck) : null; } catch { stored = null; }
+  const render = (r) => fill(box, vatResultView(r));
+  render(stored);
+  const run = async (button) => {
+    if (button) button.disabled = true;
+    try {
+      const r = await api(`/companies/${record.id}/vat-check`, { method: 'POST' });
+      render(r);
+      const found = find('companies', record.id);
+      if (found && (r.vies?.checked || r.sme?.checked)) { found.vatCheck = JSON.stringify(r); found.vatCheckedAt = r.checkedAt; }
+    } catch (err) {
+      fill(box, h('p', { class: 'small text-error' }, err.message));
+    }
+    if (button) button.disabled = false;
+  };
+  const hasVat = /^[A-Za-z]{2}/.test(String(record.vatNumber || '').trim());
+  // Автоматично: ако няма проверка или е по-стара от 7 дни.
+  if (hasVat && canEdit() && !(Date.parse(record.vatCheckedAt) > Date.now() - 7 * 864e5)) setTimeout(() => run(null), 0);
+  return h('section', { class: 'card stack-tight' },
+    h('h2', { class: 'card__title' }, 'Регистрация по ДДС'),
+    hasVat ? box : h('p', { class: 'small muted' }, 'Няма ДДС номер с код на държава (напр. BG123456789, DE123456789 или …EX по режима за малки предприятия).'),
+    hasVat && canEdit() && h('button', { class: 'btn btn--ghost btn--small', type: 'button', onclick: (e) => run(e.currentTarget) }, icon('search', 16), 'Проверете сега'),
+    h('p', { class: 'small muted' }, 'Проверката е във VIES (ДДС номерата в ЕС) и в регистъра на ЕК за малките предприятия (номерата с „EX“). Обновява се сама на всеки 7 дни при отваряне.'));
+}
+
 // --- Документи и бланки: всички документи на едно място ---
 
 // Избор на запис преди създаването на документ (контрагент, документ, плащане, поръчка).
@@ -1384,7 +1453,7 @@ function formGroups() {
       canEdit() && { title: 'Проформа фактура', hint: 'нова проформа', run: link(`#/documents/new?type=${encodeURIComponent('Проформа фактура')}`) },
       canEdit() && { title: 'Оферта', hint: 'нова оферта с линк за приемане', run: link('#/documents/new?type=Оферта') },
       canEdit() && { title: 'Кредитно или дебитно известие', hint: 'чл. 115 ЗДДС, към издадена фактура', run: async () => { const id = await pick('Известие към фактура', 'Фактура', issued(['Фактура']).filter((d) => d.docStatus === 'Издаден').map(docOption), 'Няма издадени фактури.'); if (id) location.hash = `#/documents/${id}`; } },
-      canEdit() && data.company.vatRegistered === 'Да' && { title: 'Протокол по чл. 117 ЗДДС', hint: 'самоначисляване при покупка от чужбина', run: link(`#/documents/new?type=${encodeURIComponent(PROTOCOL)}`) },
+      canEdit() && VAT_SELF.includes(data.company.vatRegistered) && { title: 'Протокол по чл. 117 ЗДДС', hint: 'самоначисляване при покупка от чужбина', run: link(`#/documents/new?type=${encodeURIComponent(PROTOCOL)}`) },
       { title: 'Касов ордер (ПКО / РКО)', hint: 'за плащане в брой', run: async () => { const id = await pick('Касов ордер', 'Плащане', data.payments.filter((p) => p.cashOrder).sort((a, b) => b.paidAt.localeCompare(a.paidAt)).map((p) => [p.id, `${p.cashOrder} · ${formatDate(p.paidAt)} · ${money(p.amount, find('documents', p.documentId)?.currency)}`]), 'Няма плащания в брой. Касовият ордер се създава при плащане в брой по фактура.'); if (id) await cashOrder(find('payments', id), env); } },
       { title: 'Приемо-предавателен протокол', hint: 'към фактура, проформа или оферта', run: async () => { const id = await pick('Приемо-предавателен протокол', 'Документ', issued(['Фактура', 'Проформа фактура', 'Оферта']).filter((d) => d.docStatus !== 'Анулиран' && d.advance !== 'Да').map(docOption), 'Няма издадени документи.'); if (id) await handoverProtocol(find('documents', id), env); } },
       { title: 'Потвърждение на салдо', hint: 'към дата, с място за отговор', run: async () => { const id = await pickCompany('Потвърждение на салдо'); if (id) await balanceConfirmation(find('companies', id), env); } },
@@ -1665,7 +1734,7 @@ function viewSettings() {
     h('p', { class: 'small muted' }, 'Тези данни се отпечатват като доставчик във всяка оферта и фактура. Издадените документи пазят данните към момента на издаване.'),
     h('div', { class: 'form__grid' },
       f('name', 'Наименование', { wrapClass: 'full' }), f('eik', 'ЕИК', { inputmode: 'numeric' }),
-      selectField({ name: 'vatRegistered', label: 'Регистрирана по ДДС', options: ['Да', 'Не'], value: c.vatRegistered }),
+      selectField({ name: 'vatRegistered', label: 'Регистрирана по ДДС', options: VAT_STATUS, value: c.vatRegistered }),
       f('vatNumber', 'ДДС номер', { placeholder: 'BG123456789' }), f('mol', 'МОЛ'),
       f('country', 'Държава'), f('city', 'Населено място', { hint: 'започнете да пишете' }),
       f('postcode', 'Пощенски код', { inputmode: 'numeric' }), f('region', 'Област / регион'),
@@ -1732,7 +1801,7 @@ function companyForm(options, onCreated) {
     h('div', { class: 'form__grid' },
       field({ name: 'name', label: 'Наименование на фирмата', required: true, maxlength: 120, wrapClass: 'full', placeholder: 'Пример ЕООД' }),
       field({ name: 'eik', label: 'ЕИК/БУЛСТАТ', required: true, inputmode: 'numeric', maxlength: 13 }),
-      selectField({ name: 'vatRegistered', label: 'Регистрирана по ДДС', options: ['Не', 'Да'], value: 'Не' }),
+      selectField({ name: 'vatRegistered', label: 'Регистрирана по ДДС', options: VAT_STATUS, value: 'Не' }),
       field({ name: 'vatNumber', label: 'ДДС номер', hint: 'ако е регистрирана', placeholder: 'BG123456789', maxlength: 12 }),
       field({ name: 'mol', label: 'МОЛ', hint: 'по желание', maxlength: 120 }),
       field({ name: 'country', label: 'Държава', value: DEFAULT_COUNTRY, maxlength: 120 }),
@@ -1997,7 +2066,7 @@ async function viewPlatformOrg(id) {
         dbCard(o),
         h('section', { class: 'card' }, h('h2', { class: 'card__title' }, 'Данни на фирмата'),
           h('dl', { class: 'details details--stacked' },
-            [['ДДС', o.vatRegistered === 'Да' ? o.vatNumber : 'не е регистрирана'], ['МОЛ', o.mol], ['Адрес', addressLine(o)], ['Телефон', o.phone], ['Имейл', o.email]]
+            [['ДДС', o.vatRegistered === 'Не' ? 'не е регистрирана' : `${o.vatNumber}${o.vatRegistered === 'По чл. 97а' ? ' (по чл. 97а)' : ''}`], ['МОЛ', o.mol], ['Адрес', addressLine(o)], ['Телефон', o.phone], ['Имейл', o.email]]
               .filter(([, v]) => v).flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]))),
         await historyCardFor('orgs', id))));
 }

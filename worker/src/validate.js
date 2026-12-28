@@ -94,6 +94,7 @@ export function validateRecord(entity, body, { partial = false } = {}) {
     else if (column.input === 'tel' && !PHONE.test(value)) errors[column.name] = 'Невалиден телефон.';
     else if (column.input === 'url' && !URL_RE.test(value)) errors[column.name] = 'Адресът трябва да започва с https://';
     else if (column.input === 'eik' && !isValidEik(value)) errors[column.name] = 'Невалиден ЕИК/БУЛСТАТ (9 или 13 цифри).';
+    else if (column.input === 'period' && !/^\d{4}-(0[1-9]|1[0-2])$/.test(value)) errors[column.name] = 'Месец във вида ГГГГ-ММ, напр. 2026-12.';
     if (column.kind === 'number') {
       const n = parseNumber(value);
       if (Number.isNaN(n) || Math.abs(n) > 1e12) errors[column.name] = 'Въведете число.';

@@ -589,6 +589,15 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
   // Полета, които системата попълва сама при определени промени.
   function derived(entity, values, before = {}) {
     const extra = {};
+    // Получен документ: данъчният период е месецът на документа, ако не е посочен друг (до 12 месеца
+    // по-късно, чл. 72 ЗДДС); ДДС се изчислява по ставката, когато не е въведен.
+    if (entity === 'purchases') {
+      const docDate = values.docDate ?? before.docDate;
+      if (values.period === '' || (values.period === undefined && !before.period)) extra.period = String(docDate || '').slice(0, 7);
+      const base = values.base ?? before.base;
+      const rate = Number(values.vatRate ?? before.vatRate ?? 20);
+      if ((values.vat === '' || values.vat === undefined) && values.base !== undefined && base !== '') extra.vat = Math.round(Number(base) * rate) / 100;
+    }
     if (entity === 'deals' && values.stage !== undefined && values.stage !== before.stage) {
       extra.closedAt = ['Спечелена', 'Загубена'].includes(values.stage) ? nowIso() : '';
     }

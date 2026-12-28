@@ -273,6 +273,32 @@
       { "name": "updatedAt", "label": "Обновен", "kind": "date", "system": true }
     ]
   },
+  "purchases": {
+    "title": "Cloud - Получени документи",
+    "titleLabel": "ID получен документ",
+    "prefix": "PU",
+    "generic": true,
+    "label": "Покупки (получени документи)",
+    "single": "Получен документ",
+    "display": "number",
+    "columns": [
+      { "name": "orgId", "label": "Организация", "kind": "text", "indexed": true, "system": true, "hidden": true },
+      { "name": "docKind", "label": "Вид", "kind": "choice", "choices": ["Фактура", "Дебитно известие", "Кредитно известие", "Митническа декларация", "Протокол или друг документ"], "list": true, "default": "Фактура" },
+      { "name": "number", "label": "Номер на документа", "kind": "text", "required": true, "indexed": true, "list": true },
+      { "name": "docDate", "label": "Дата на документа", "kind": "day", "required": true, "list": true },
+      { "name": "companyId", "label": "Доставчик", "kind": "text", "input": "ref", "ref": "companies", "required": true, "indexed": true, "list": true },
+      { "name": "description", "label": "Стока или услуга", "kind": "text" },
+      { "name": "vatRate", "label": "ДДС %", "kind": "choice", "choices": ["20", "9", "0"], "default": "20" },
+      { "name": "base", "label": "Данъчна основа (EUR)", "kind": "number", "input": "money", "required": true, "list": true },
+      { "name": "vat", "label": "ДДС (EUR)", "kind": "number", "input": "money", "list": true },
+      { "name": "creditRight", "label": "Право на данъчен кредит", "kind": "choice", "choices": ["Пълен", "Частичен", "Без право"], "list": true, "default": "Пълен" },
+      { "name": "period", "label": "Данъчен период (ГГГГ-ММ)", "kind": "text", "input": "period", "indexed": true, "list": true },
+      { "name": "notes", "label": "Бележки", "kind": "multiline", "wide": true },
+      { "name": "createdBy", "label": "Въведен от", "kind": "text", "system": true },
+      { "name": "createdAt", "label": "Създаден", "kind": "date", "system": true },
+      { "name": "updatedAt", "label": "Обновен", "kind": "date", "system": true }
+    ]
+  },
   "documents": {
     "title": "Cloud - Търговски документи",
     "titleLabel": "ID документ",

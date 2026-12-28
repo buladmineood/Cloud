@@ -8,8 +8,9 @@
 //    пълномощно за НАП и НОИ.
 // Протоколите на органите, договорите и пълномощните са с място за подпис. Счетоводните документи са без
 // подпис и печат: те не са задължителни реквизити по Закона за счетоводството.
-import { addressLine, amountWords, api, field, formatDate, h, money, round2, selectField, today, toast } from './core.js?v=f2f9e707fe';
-import { checkbox, declarant, download, grid, lines, required, signableDialog as formDialog, signerFields, textarea } from './letters.js?v=f2f9e707fe';
+import { addressLine, amountWords, api, field, formatDate, h, money, round2, selectField, today, toast } from './core.js?v=cb4041676c';
+import { checkbox, declarant, download, grid, lines, required, signableDialog as formDialog, signerFields, textarea } from './letters.js?v=cb4041676c';
+import { cp1251, vatPeriod } from './nap.js?v=cb4041676c';
 
 const year = () => String(Number(today().slice(0, 4)) - 1);
 const companyOptions = (env, empty = 'Изберете контрагент…') => [['', empty], ...[...env.companies].sort((a, b) => a.name.localeCompare(b.name, 'bg')).map((c) => [c.id, c.name])];
@@ -597,6 +598,65 @@ const ACC = {
 
 // ============================ ДДС: чл. 97а и доставки в ЕС ============================
 
+// Справка-декларация по ЗДДС за месеца и файловете за НАП (приложение № 12 към ППЗДДС).
+async function vatReturn(env) {
+  const c = env.company;
+  if (!/^BG\d{9,10}$/.test(String(c.vatNumber || '').replace(/\s/g, ''))) { toast('Попълнете ДДС номера на фирмата в „Настройки“ (BG и 9 или 10 цифри).', 'error'); return; }
+  done(await formDialog({
+    title: 'Справка-декларация по ЗДДС и файлове за НАП',
+    wide: true,
+    fields: [grid(
+      selectField({ name: 'month', label: 'Данъчен период', options: monthOptions(), value: lastMonth() }),
+      field({ name: 'submitter', label: 'Лице, подаващо данните (ЕГН/име)', value: c.mol || env.userName, maxlength: 50 }),
+      field({ name: 'coefficient', label: 'Коефициент по чл. 73, ал. 5', hint: 'само при частичен данъчен кредит', placeholder: '0.00', inputmode: 'decimal', maxlength: 4 })),
+    h('p', { class: 'small muted' }, 'Продажбите са издадените фактури, известия и протоколи по чл. 117; покупките — въведените в „Покупки“ получени документи и протоколите по чл. 117. Свалят се DEKLAR.TXT, PRODAGBI.TXT и POKUPKI.TXT (windows-1251) за качване в портала на НАП с КЕП и PDF справка с клетките.')],
+    submitLabel: 'Изтеглете файловете',
+    onSubmit: async (v) => {
+      const r = vatPeriod({
+        company: c, documents: env.documents, purchases: env.purchases, findCompany: (id) => env.find('companies', id),
+        period: v.month, submitter: v.submitter, coefficient: Number(String(v.coefficient || '0').replace(',', '.')) || 0,
+      });
+      // Трите файла с точните имена, в windows-1251.
+      for (const [name, text] of Object.entries(r.files)) {
+        const url = URL.createObjectURL(new Blob([cp1251(text)], { type: 'text/plain' }));
+        const a = h('a', { href: url, download: name });
+        document.body.append(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 3000);
+        await new Promise((ok) => setTimeout(ok, 400));
+      }
+      const cell = (k) => money(r.cells[k]);
+      await download({
+        title: 'Справка-декларация по ЗДДС', subtitle: `за данъчен период ${v.month.slice(5)}.${v.month.slice(0, 4)} г. — проверка преди подаване`, issuer: c, logo: await env.logo(),
+        blocks: [
+          r.warnings.length > 0 && { list: r.warnings, numbered: false },
+          { h: 'Продажби' },
+          { kv: [
+            ['01 Данъчни основи за облагане с ДДС', cell('01-01')], ['20 Всичко начислен ДДС', cell('01-20'), true],
+            ['11 / 21 Ставка 20 %', `${cell('01-11')} / ДДС ${cell('01-21')}`], ['12 / 22 ВОП и получени доставки по чл. 82, ал. 2 – 6', `${cell('01-12')} / ДДС ${cell('01-22')}`],
+            ['13 / 24 Ставка 9 %', `${cell('01-13')} / ДДС ${cell('01-24')}`], ['14 Ставка 0 % по глава трета', cell('01-14')], ['15 ВОД', cell('01-15')],
+            ['16 По чл. 140, 146 и 173', cell('01-16')], ['17 Услуги по чл. 21, ал. 2 в ЕС', cell('01-17')], ['18 По чл. 69, ал. 2 и дистанционни продажби', cell('01-18')], ['19 Освободени доставки', cell('01-19')],
+          ] },
+          { h: 'Покупки' },
+          { kv: [
+            ['30 Без право на данъчен кредит', cell('01-30')], ['31 / 41 С право на пълен кредит', `${cell('01-31')} / ДДС ${cell('01-41')}`],
+            ['32 / 42 С право на частичен кредит', `${cell('01-32')} / ДДС ${cell('01-42')}`], ['33 Коефициент', r.cells['01-33'].toFixed(2)], ['40 Общо данъчен кредит', cell('01-40'), true],
+          ] },
+          { h: 'Резултат' },
+          { kv: [
+            ['50 ДДС за внасяне', `${cell('01-50')} (${amountWords(r.cells['01-50'])})`, true],
+            ['60 ДДС за възстановяване', cell('01-60'), r.cells['01-60'] > 0],
+            ['Срок за подаване и плащане', formatDate(deadline14(v.month))],
+          ] },
+          { p: `Дневник за продажбите: ${r.sales.length} документа; дневник за покупките: ${r.purchases.length} документа. Файловете са по приложение № 12 към ППЗДДС; подават се в портала на НАП с КЕП.`, muted: true },
+        ],
+        date: today(), place: c.city, signatures: [{ label: 'Съставил', name: env.userName }],
+      }, `Справка-декларация ДДС ${v.month}`);
+    },
+  }));
+}
+
 const REVERSE = /чл\.\s*21,?\s*ал\.\s*2|обратно начисляване|reverse charge/i;
 const ICS = /чл\.\s*53|вътреобщностна/i;
 const JOURNAL_CODE = { 'Фактура': '01', 'Дебитно известие': '02', 'Кредитно известие': '03', 'Протокол по чл. 117': '09' };
@@ -832,6 +892,7 @@ export const FORM_GROUPS = [
     { title: 'Годишен доклад за дейността', hint: 'дейности, резултати, финанси', run: NGO.annualReport },
   ] },
   { key: 'vat', title: 'ДДС: чл. 97а, услуги и доставки в ЕС', note: 'Справките са за подготовка и сверка. Заявленията за регистрация и дерегистрация, справка-декларацията, дневниците и VIES декларацията се подават в портала на НАП с КЕП. ДДС номерата на контрагентите се проверяват автоматично във VIES и в регистъра на ЕК за малките предприятия (SME). Сроковете са по действащия ЗДДС — проверете актуалния текст при промени.', items: [
+    { title: 'Справка-декларация и файлове за НАП', hint: 'DEKLAR.TXT, PRODAGBI.TXT, POKUPKI.TXT и ДДС за внасяне', run: vatReturn },
     { title: 'Месечна справка по ДДС (чл. 97а)', hint: 'протоколи по чл. 117, ДДС за внасяне, срокове', run: VAT.monthly },
     { title: 'Справка за VIES декларацията', hint: 'услуги по чл. 21, ал. 2 и ВОД по клиенти', run: VAT.vies },
     { title: 'Справка за дневника за продажбите', hint: 'документи с кодове 01, 02, 03, 09', run: VAT.journal },

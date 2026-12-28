@@ -12,7 +12,7 @@ export const member = (orgId, userId, role) => ({ id: `${orgId}:${userId}`, orgI
 export const user = (id, extra = {}) => ({ id, fullName: id.split('@')[0], isActive: 'Да', sessionVersion: '0', ...extra });
 
 // Таблиците с данни на фирма: в тестовете те отиват в сайта на съответната фирма, както в SharePoint.
-const ORG_TABLES = ['companies', 'contacts', 'deals', 'activities', 'tenders', 'products', 'documents', 'payments', 'audit'];
+const ORG_TABLES = ['companies', 'contacts', 'deals', 'activities', 'tenders', 'products', 'purchases', 'documents', 'payments', 'audit'];
 export const siteOf = (orgId) => `/sites/cloud-${orgId.toLowerCase()}`;
 
 export function setup(seed = {}, { plan = 'pro', mail = false, fetchImpl, at = '2026-11-14T10:00:00Z', env: extraEnv = {} } = {}) {

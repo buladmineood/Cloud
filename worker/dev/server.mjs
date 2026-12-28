@@ -128,7 +128,7 @@ seed.tenders = [
   },
 ];
 // Както в SharePoint: профилите и фирмите са в общия сайт, а данните на всяка фирма — в нейния сайт.
-const ORG_TABLES = ['companies', 'contacts', 'deals', 'activities', 'tenders', 'products', 'documents', 'payments', 'audit'];
+const ORG_TABLES = ['companies', 'contacts', 'deals', 'activities', 'tenders', 'products', 'purchases', 'documents', 'payments', 'audit'];
 const store = new MemoryStore(Object.fromEntries(Object.entries(seed).filter(([table]) => !ORG_TABLES.includes(table))));
 for (const table of ORG_TABLES) {
   for (const row of seed[table] || []) store.forSite(seed.orgs.find((o) => o.id === row.orgId).sitePath).tables[table].push(row);

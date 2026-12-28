@@ -1,13 +1,13 @@
 import {
   addressLine, api, confirmDialog, downloadCsv, emptyState, fatal, field, formatDate, formatTime, formDialog, formValues, h, icon,
   money, mountShell, norm, num, pageHead, parseNum, pill, round2, selectField, setOrg, showError, showFieldErrors, timeAgo, toast, today,
-} from './core.js?v=f2f9e707fe';
-import { buildPdf, saveFile } from './pdf.js?v=f2f9e707fe';
-import { FORM_GROUPS } from './forms.js?v=f2f9e707fe';
-import { eikLookup, vatLiveCheck } from './lookup.js?v=f2f9e707fe';
-import { linkKep, reportView, signedName, signedToast, signPdf } from './kep.js?v=f2f9e707fe';
-import { balanceConfirmation, cashOrder, handoverProtocol, paymentReminder, ZOP_DOCS, ZOP_NOTE, zopDocument } from './letters.js?v=f2f9e707fe';
-import { DEFAULT_COUNTRY, placeAutocomplete } from './places.js?v=f2f9e707fe';
+} from './core.js?v=cb4041676c';
+import { buildPdf, saveFile } from './pdf.js?v=cb4041676c';
+import { FORM_GROUPS } from './forms.js?v=cb4041676c';
+import { eikLookup, vatLiveCheck } from './lookup.js?v=cb4041676c';
+import { linkKep, reportView, signedName, signedToast, signPdf } from './kep.js?v=cb4041676c';
+import { balanceConfirmation, cashOrder, handoverProtocol, paymentReminder, ZOP_DOCS, ZOP_NOTE, zopDocument } from './letters.js?v=cb4041676c';
+import { DEFAULT_COUNTRY, placeAutocomplete } from './places.js?v=cb4041676c';
 
 let shell;
 let main;
@@ -175,6 +175,11 @@ async function editRecord(entity, record = null, presets = {}) {
   const values = { ...presets, ...(record || {}) };
   if (!record && ['companies', 'deals'].includes(entity)) values.owner ??= me.user.email;
   if (!record && entity === 'companies') values.country ??= DEFAULT_COUNTRY;
+  // Получен документ: днешна дата; при регистрация само по чл. 97а няма право на данъчен кредит.
+  if (!record && entity === 'purchases') {
+    values.docDate ??= today();
+    if (data.company.vatRegistered === 'По чл. 97а') values.creditRight ??= 'Без право';
+  }
   if (!record && entity === 'activities') {
     values.assignedTo ??= me.user.email;
     values.dueDate ??= today();
@@ -233,7 +238,7 @@ const unpaid = () => data.documents.filter((d) => d.docType === 'Фактура'
 // По кредитно известие сумата е с минус: остатъкът (за връщане) е по абсолютна стойност.
 const outstanding = (d) => round2(Math.abs(d.total) - d.paidAmount);
 // Данни за документите, които се създават само като PDF (letters.js).
-const letterEnv = () => ({ company: data.company, companies: data.companies, documents: data.documents, payments: data.payments, products: data.products, find, logo: logoBytes, userName: me.user.name });
+const letterEnv = () => ({ company: data.company, companies: data.companies, documents: data.documents, payments: data.payments, products: data.products, purchases: data.purchases || [], find, logo: logoBytes, userName: me.user.name });
 const PROTOCOL = 'Протокол по чл. 117';
 // Регистрациите, при които се издава протокол по чл. 117 (самоначисляване): обща и по чл. 97а ЗДДС.
 const VAT_SELF = ['Да', 'По чл. 97а'];
@@ -2278,6 +2283,7 @@ function nav() {
     data && { group: 'ERP' },
     data && { key: 'documents', href: '#/documents', label: 'Оферти и фактури', icon: 'doc', match: /^\/documents/ },
     data && { key: 'payments', href: '#/payments', label: 'Плащания', icon: 'wallet', match: /^\/payments/ },
+    data && { key: 'purchases', href: '#/purchases', label: 'Покупки', icon: 'doc', match: /^\/purchases/ },
     data && { key: 'forms', href: '#/forms', label: 'Документи и бланки', icon: 'list', match: /^\/forms/ },
     data && { key: 'products', href: '#/products', label: 'Артикули', icon: 'box', match: /^\/products/ },
     isAdmin() && { group: 'Организация' },

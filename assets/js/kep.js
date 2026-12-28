@@ -2,8 +2,8 @@
 // BISS показва избора на сертификат и пита за ПИН; сървърът подписва заявките към BISS със сертификата
 // на услугата, проверява веригата до доставчик от националния списък, срока и отменянето (OCSP) и
 // сглобява CMS подписа. PDF-ът се подписва тук (PAdES, ETSI.CAdES.detached) и не се пази никъде.
-import { api, h, toast } from './core.js?v=88f16f250f';
-import { pdfLibs } from './pdf.js?v=88f16f250f';
+import { api, h, toast } from './core.js?v=0b12580078';
+import { pdfLibs } from './pdf.js?v=0b12580078';
 
 const SIG_BYTES = 16384; // място за CMS подписа в PDF (веригата + подписа)
 const PLACEHOLDER = 9999999999;
@@ -142,7 +142,7 @@ const stampTime = (d) => `${pad2(d.getDate())}.${pad2(d.getMonth() + 1)}.${d.get
 // Видим знак за подписа: рамка долу вдясно на последната страница, под колонтитула (там документите на
 // системата са празни). Знакът е част от подписаното съдържание; полето за подпис е върху него, така че
 // щракване в Adobe Reader показва данните и проверката на подписа.
-function drawStamp(PDFLib, page, { font, fontBold, report, at }) {
+function drawStamp(PDFLib, page, { font, fontBold, report, at, y = 5 }) {
   const { rgb } = PDFLib;
   const navy = rgb(16 / 255, 41 / 255, 76 / 255);
   const ink2 = rgb(74 / 255, 90 / 255, 115 / 255);
@@ -159,20 +159,19 @@ function drawStamp(PDFLib, page, { font, fontBold, report, at }) {
   const w = Math.min(textW() + 2 * padX, maxW);
   const h = size * 2 + 9;
   const x = page.getWidth() - 40 - w;
-  const y = 5;
   page.drawRectangle({ x, y, width: w, height: h, color: rgb(243 / 255, 239 / 255, 230 / 255), borderColor: navy, borderWidth: 0.6 });
   lines.forEach(([t, f, color], i) => page.drawText(t, { x: x + padX, y: y + h - 4 - size - i * (size + 2), size, font: f, color }));
   return [x, y, x + w, y + h];
 }
 
-async function withPlaceholder(pdfBytes, { reason, report }) {
+async function withPlaceholder(pdfBytes, { reason, report, stampY }) {
   const { PDFLib, fontkit, regular, bold } = await pdfLibs();
   const { PDFDocument, PDFName, PDFHexString, PDFString } = PDFLib;
   const doc = await PDFDocument.load(pdfBytes);
   doc.registerFontkit(fontkit);
   const at = new Date();
   const page = doc.getPages().at(-1);
-  const rect = drawStamp(PDFLib, page, { font: await doc.embedFont(regular, { subset: true }), fontBold: await doc.embedFont(bold, { subset: true }), report, at });
+  const rect = drawStamp(PDFLib, page, { font: await doc.embedFont(regular, { subset: true }), fontBold: await doc.embedFont(bold, { subset: true }), report, at, y: stampY });
   const ctx = doc.context;
   const sig = ctx.register(ctx.obj({
     Type: 'Sig', Filter: 'Adobe.PPKLite', SubFilter: 'ETSI.CAdES.detached',
@@ -207,11 +206,11 @@ const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
 /** Подписва PDF с КЕП. Връща подписаните байтове и отчета за сертификата, или null при отказ. */
 // ref: ID на документа в системата — тогава сървърът връща и разписка (receipt), с която подписаният PDF се запазва при него.
-export async function signPdf(pdfBytes, { reason = 'Подписан с КЕП', ref = '' } = {}) {
+export async function signPdf(pdfBytes, { reason = 'Подписан с КЕП', ref = '', stampY } = {}) {
   const { biss, chain } = await chooseCertificate();
   const report = await api('/kep/check', { method: 'POST', body: { chain } });
   if (!(await reportDialog(report, { confirmLabel: 'Подпишете' }))) return null;
-  const prepared = await withPlaceholder(pdfBytes, { reason, report });
+  const prepared = await withPlaceholder(pdfBytes, { reason, report, stampY });
   const prep = await api('/kep/prepare', { method: 'POST', body: { purpose: 'pdf', digest: b64(prepared.digest), chain, ref } });
   const signature = await bissSign(biss, chain, prep);
   const done = await api('/kep/sign', { method: 'POST', body: { token: prep.token, contents: prep.contents, signature, chain } });

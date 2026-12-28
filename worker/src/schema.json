@@ -323,6 +323,8 @@
       { "name": "companyName", "label": "Получател", "kind": "text" },
       { "name": "dealId", "label": "Сделка", "kind": "text", "indexed": true },
       { "name": "relatedId", "label": "Свързан документ", "kind": "text", "indexed": true },
+      { "name": "sourceKey", "label": "Ключ в БулВход", "kind": "text", "indexed": true, "system": true, "hidden": true },
+      { "name": "sourceData", "label": "Документът от БулВход", "kind": "multiline", "system": true, "hidden": true },
       { "name": "buyer", "label": "Данни на получателя", "kind": "multiline" },
       { "name": "seller", "label": "Данни на доставчика", "kind": "multiline" },
       { "name": "lines", "label": "Редове", "kind": "multiline" },

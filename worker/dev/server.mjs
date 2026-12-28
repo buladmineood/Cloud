@@ -21,6 +21,7 @@ const env = {
   PASSWORD_PEPPER: 'dev-only',
   MAIL_ENABLED: process.env.DEV_MAIL ? 'true' : 'false',
   MAIL_FROM: 'no-reply@cloud.buladmin.eu',
+  BULADMIN_EIK: '831641791',
   // Общият вход, когато е пуснат локално (хранилище buladmineood/id, порт 8790; Cloud тогава е с PORT=8789).
   BULADMIN_ID_ORIGIN: process.env.BULADMIN_ID_ORIGIN,
   BULADMIN_ID_SECRET: process.env.BULADMIN_ID_SECRET,
@@ -176,6 +177,29 @@ if (process.env.DEV_NAP_MOCK) {
 }
 const app = createApp({ env, store, ...(devFetch && { fetchImpl: devFetch }) });
 
+// Примерни документи от БулВход: платена фактура, неплатена и сторнирана с кредитно известие.
+const bulvhodInvoice = (n, name, extra = {}) => ({
+  klyuch: `es-demo${n}|1|f`, nomer: null, nayMalko: '0000000001', plateno: null, opisanie: 'Абонамент за БулВход, план „Разширен“, месечен',
+  danni: {
+    i: {
+      faktura: {
+        nomer: '', data: day(-3), prodavach: { ime: company.name, eik: company.eik, mol: company.mol, adres: 'гр. София, бул. Витоша 1', ddsNomer: company.vatNumber, osnovanie: '', sastavitel: company.mol },
+        smetka: { banka: company.bank, iban: company.iban, bic: company.bic, titulyar: company.name },
+        kupuvach: { ime: name, eik: '', bezEik: true, adres: 'гр. Пример, ул. Първа 1', mol: 'Домоуправител Пример' },
+      },
+      smetka: { tsena: 75, edinitsa: 'obekt', obekti: 24, redovno: 1800, protsent: 10, otstapka: 180, osnova: 1620, stavka: 20, danak: 324, obshto: 1944 },
+      nivo: 'razshiren', plan: 'mesechen', padezh: day(11), ot: day(12), do: day(41),
+    },
+    k: null,
+  },
+  ...extra,
+});
+await app.bulvhod(bulvhodInvoice(1, 'ЕС Първа 1', { plateno: { data: day(-1), referentsiya: 'ПРЕВОД 1' } }));
+await app.bulvhod(bulvhodInvoice(2, 'ЕС Втора 2'));
+const reversed = bulvhodInvoice(3, 'ЕС Трета 3');
+await app.bulvhod(reversed);
+await app.bulvhod({ ...reversed, klyuch: 'es-demo3|1|k', kam: reversed.klyuch, danni: { i: reversed.danni.i, k: { nomer: '', data: day(-2), prichina: 'Грешен получател', sastavitel: company.mol } } });
+
 // DEV_EOP=1: истинските обявления от ЦАИС ЕОП (data.egov.bg) за последните 45 дни; без него списъкът е празен.
 if (process.env.DEV_EOP) {
   importStep(fetch, null, new Date().toISOString(), { max: 60 }).then(async ({ state }) => {
@@ -187,7 +211,7 @@ if (process.env.DEV_EOP) {
 const devUsers = { admin: 'admin@buladmin.eu', user: 'sales@buladmin.eu', viewer: 'viewer@buladmin.eu' };
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.webp': 'image/webp',
-  '.png': 'image/png', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.svg': 'image/svg+xml', '.json': 'application/json', '.txt': 'text/plain',
+  '.png': 'image/png', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.svg': 'image/svg+xml', '.json': 'application/json', '.txt': 'text/plain',
 };
 
 createServer(async (req, res) => {

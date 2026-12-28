@@ -1,14 +1,14 @@
 import {
   addressLine, api, confirmDialog, downloadCsv, emptyState, fatal, field, formatDate, formatTime, formDialog, formValues, h, icon,
   money, mountShell, norm, num, pageHead, parseNum, pill, round2, selectField, setOrg, showError, showFieldErrors, timeAgo, toast, today,
-} from './core.js?v=88f16f250f';
-import { buildPdf, saveFile } from './pdf.js?v=88f16f250f';
-import { FORM_GROUPS } from './forms.js?v=88f16f250f';
-import { eikLookup, vatLiveCheck } from './lookup.js?v=88f16f250f';
-import { linkKep, reportView, signedName, signedToast, signPdf } from './kep.js?v=88f16f250f';
-import { balanceConfirmation, cashOrder, handoverProtocol, paymentReminder, ZOP_DOCS, ZOP_NOTE, zopDocument } from './letters.js?v=88f16f250f';
-import { DEFAULT_COUNTRY, placeAutocomplete } from './places.js?v=88f16f250f';
-import { napView } from './nra.js?v=88f16f250f';
+} from './core.js?v=0b12580078';
+import { buildPdf, saveFile } from './pdf.js?v=0b12580078';
+import { FORM_GROUPS } from './forms.js?v=0b12580078';
+import { eikLookup, vatLiveCheck } from './lookup.js?v=0b12580078';
+import { linkKep, reportView, signedName, signedToast, signPdf } from './kep.js?v=0b12580078';
+import { balanceConfirmation, cashOrder, handoverProtocol, paymentReminder, ZOP_DOCS, ZOP_NOTE, zopDocument } from './letters.js?v=0b12580078';
+import { DEFAULT_COUNTRY, placeAutocomplete } from './places.js?v=0b12580078';
+import { napView } from './nra.js?v=0b12580078';
 
 let shell;
 let main;
@@ -235,7 +235,9 @@ function taskRow(a) {
     h('span', { class: `deadline ${overdue ? 'deadline--over' : a.dueDate === today() ? 'deadline--soon' : ''}` }, a.dueDate ? formatDate(a.dueDate) : 'без срок'));
 }
 
-const unpaid = () => data.documents.filter((d) => d.docType === 'Фактура' && d.docStatus === 'Издаден' && d.paymentStatus !== 'Платен');
+// Кредитното известие от БулВход винаги е за цялата фактура: сторнираната не чака плащане.
+const reversedBy = (d) => (d.bulvhod && d.docType === 'Фактура' ? data.documents.find((x) => x.bulvhod?.k && x.relatedId === d.id) : null);
+const unpaid = () => data.documents.filter((d) => d.docType === 'Фактура' && d.docStatus === 'Издаден' && d.paymentStatus !== 'Платен' && !reversedBy(d));
 // По кредитно известие сумата е с минус: остатъкът (за връщане) е по абсолютна стойност.
 const outstanding = (d) => round2(Math.abs(d.total) - d.paidAmount);
 // Данни за документите, които се създават само като PDF (letters.js).
@@ -467,7 +469,7 @@ function documentsTable(rows, state, rerender) {
         h('td', { 'data-label': 'Контрагент' }, d.companyName || titleOf('companies', find('companies', d.companyId))),
         h('td', { 'data-label': 'Сума', class: 'num' }, money(d.total, d.currency)),
         h('td', { 'data-label': 'Статус' }, pill(d.docStatus, 'doc')),
-        h('td', { 'data-label': 'Плащане' }, d.docType === 'Фактура' || d.docType === 'Проформа фактура' ? (d.docStatus === 'Издаден' ? pill(d.paymentStatus, 'pay') : '') : ''));
+        h('td', { 'data-label': 'Плащане' }, d.docType === 'Фактура' || d.docType === 'Проформа фактура' ? (d.docStatus === 'Издаден' && !reversedBy(d) ? pill(d.paymentStatus, 'pay') : '') : ''));
       tr.addEventListener('click', (event) => { if (!event.target.closest('a, button')) location.hash = href; });
       return tr;
     }))));
@@ -512,7 +514,7 @@ async function viewRecord(entity, id) {
         documentsTable(data.documents.filter((d) => d.companyId === id).sort((a, b) => b.issueDate.localeCompare(a.issueDate)))
           || h('p', { class: 'muted small card__empty' }, 'Няма документи.')));
     const docs = data.documents.filter((d) => d.companyId === id && d.docStatus === 'Издаден');
-    const due = docs.filter((d) => d.docType === 'Фактура' && d.paymentStatus !== 'Платен').reduce((s, d) => s + outstandingEur(d), 0);
+    const due = docs.filter((d) => d.docType === 'Фактура' && d.paymentStatus !== 'Платен' && !reversedBy(d)).reduce((s, d) => s + outstandingEur(d), 0);
     const turnover = docs.filter((d) => TAX.includes(d.docType)).reduce((s, d) => s + (d.subtotalEur ?? d.subtotal), 0);
     side.push(h('section', { class: 'card' }, h('dl', { class: 'details details--stacked' },
       h('dt', {}, 'Оборот без ДДС'), h('dd', { class: 'big-num' }, money(turnover)),
@@ -776,7 +778,7 @@ function viewDocuments(query) {
   const filtered = () => data.documents.filter((d) => {
     if (docState.type && d.docType !== docState.type) return false;
     if (docState.status && d.docStatus !== docState.status) return false;
-    if (docState.pay === 'unpaid' && !(d.docStatus === 'Издаден' && PAYABLE.includes(d.docType) && d.paymentStatus !== 'Платен')) return false;
+    if (docState.pay === 'unpaid' && !(d.docStatus === 'Издаден' && PAYABLE.includes(d.docType) && d.paymentStatus !== 'Платен' && !reversedBy(d))) return false;
     if (docState.q && !norm(`${d.number} ${d.companyName} ${titleOf('companies', find('companies', d.companyId))} ${d.lines.map((l) => l.name).join(' ')}`).includes(norm(docState.q))) return false;
     return true;
   });
@@ -1121,7 +1123,20 @@ function logoBytes() {
   return logoCache;
 }
 
+// Документите от БулВход се рисуват с неговите файлове (worker/scripts/sync-bulvhod.mjs), за да са същите като там.
+const bulvhodLib = () => import('../bulvhod/obshto/faktura.js');
+// Отделно дърво, за да не се смесват стиловете на листа със стиловете на Cloud.
+function bulvhodSheet({ i, k }) {
+  const host = h('div', {}, '');
+  const root = host.attachShadow({ mode: 'open' });
+  bulvhodLib().then(({ listFaktura }) => {
+    root.innerHTML = `<link rel="stylesheet" href="/assets/bulvhod/kasa/list.css"><style>*{box-sizing:border-box}.list{margin:0 auto;overflow-wrap:anywhere}</style>${listFaktura(i, k)}`;
+  }).catch(() => { root.textContent = 'Документът не се зареди. Презаредете страницата.'; });
+  return host;
+}
+
 async function makePdf(doc) {
+  if (doc.bulvhod) return (await bulvhodLib()).pdfNaFaktura(doc.bulvhod.i, doc.bulvhod.k, { zaklyuchen: false });
   return buildPdf({
     doc,
     seller: sellerOf(doc),
@@ -1187,7 +1202,7 @@ async function viewDocument(id, query) {
 
   const payments = data.payments.filter((p) => p.documentId === id).sort((a, b) => a.paidAt.localeCompare(b.paidAt));
   const refund = doc.docStatus === 'Издаден' && doc.docType === 'Кредитно известие';
-  const payable = doc.docStatus === 'Издаден' && (PAYABLE.includes(doc.docType) || refund);
+  const payable = doc.docStatus === 'Издаден' && (PAYABLE.includes(doc.docType) || refund) && !(doc.bulvhod && (refund || (reversedBy(doc) && !(doc.paidAmount > 0))));
   const derive = (docType) => h('button', {
     class: 'btn btn--ghost', type: 'button',
     onclick: async () => {
@@ -1195,7 +1210,8 @@ async function viewDocument(id, query) {
       if (created) location.hash = `#/documents/${created.id}`;
     },
   }, icon('plus', 18), docType);
-  const actions = canEdit() ? [
+  const reversal = reversedBy(doc);
+  const actions = canEdit() && !doc.bulvhod ? [
     payable && doc.paymentStatus !== 'Платен' && h('button', { class: 'btn', type: 'button', onclick: () => addPayment(doc) }, icon('wallet', 18), refund ? 'Върната сума' : 'Плащане'),
     doc.docType === 'Оферта' && ['Издаден', 'Приета'].includes(doc.docStatus) && [derive('Проформа фактура'), derive('Фактура')],
     doc.docType === 'Проформа фактура' && doc.docStatus === 'Издаден' && derive('Фактура'),
@@ -1238,7 +1254,7 @@ async function viewDocument(id, query) {
           const button = event.currentTarget;
           button.disabled = true;
           try {
-            const signed = await signPdf(await makePdf(doc), { reason: `${doc.docType} № ${doc.number}`, ref: id });
+            const signed = await signPdf(await makePdf(doc), { reason: `${doc.docType} № ${doc.number}`, ref: id, ...(doc.bulvhod && { stampY: 43 }) });
             if (signed) {
               saveFile(signed.bytes, signedName(pdfName(doc)));
               await api(`/documents/${id}/signed?receipt=${encodeURIComponent(signed.receipt)}`, { method: 'PUT', bytes: signed.bytes, type: 'application/pdf' });
@@ -1256,8 +1272,9 @@ async function viewDocument(id, query) {
       handover,
       canEdit() && doc.docType !== PROTOCOL && ['Издаден', 'Приета', 'Отказана'].includes(doc.docStatus) && h('button', { class: 'btn', type: 'button', onclick: () => sendDialog(doc) }, icon('send', 18), 'Изпратете по имейл'))),
     h('div', { class: 'row no-print' }, pill(doc.docStatus, 'doc'), payable && pill(doc.paymentStatus, 'pay'), actions),
+    doc.bulvhod && h('p', { class: 'small muted no-print' }, reversal ? ['Сторнирана с кредитно известие ', h('a', { href: `#/documents/${reversal.id}` }, reversal.number), '. '] : '', 'Издаден от БулВход. Плащанията и сторнирането се отбелязват в операторския панел на БулВход и се виждат тук.'),
     h('div', { class: 'split' },
-      h('div', { class: 'card doc-sheet' }, documentPrint(doc)),
+      h('div', { class: 'card doc-sheet' }, doc.bulvhod ? bulvhodSheet(doc.bulvhod) : documentPrint(doc)),
       h('div', { class: 'stack no-print' },
         payable && h('section', { class: 'card stack-tight' },
           h('h2', { class: 'card__title' }, refund ? 'Върнати суми' : 'Плащания'),
@@ -1266,7 +1283,7 @@ async function viewDocument(id, query) {
             h('span', {}, `${formatDate(p.paidAt)} · ${p.method}${p.reference ? ` · ${p.reference}` : ''}`),
             h('strong', {}, money(p.amount, doc.currency)),
             p.cashOrder && h('button', { class: 'btn btn--ghost btn--small', type: 'button', title: 'Касов ордер (PDF)', onclick: () => cashOrder(p, letterEnv()).catch(() => {}) }, p.cashOrder.slice(0, 3)),
-            isAdmin() && h('button', {
+            isAdmin() && !doc.bulvhod && h('button', {
               class: 'icon-btn', type: 'button', 'aria-label': 'Изтрийте плащането', title: 'Изтрийте плащането',
               onclick: async () => { if (await confirmDialog({ title: 'Изтриване на плащане', text: `${money(p.amount, doc.currency)} от ${formatDate(p.paidAt)}`, confirmLabel: 'Изтрийте', danger: true })) act(() => api(`/payments/${p.id}`, { method: 'DELETE' }), 'Плащането е изтрито.').then(route); },
             }, icon('trash', 16))))) : h('p', { class: 'small muted' }, 'Няма плащания.')),

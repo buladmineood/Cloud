@@ -26,6 +26,8 @@ MAIL_FROM = "no-reply@cloud.buladmin.eu"
 RESERVED_REPLY_TO = "call@bulmail.eu, @buladmin.eu"
 # Отпечатък (RFC 7638) на ACME акаунта в Let's Encrypt; публичен. Виж scripts/biss-cert.mjs.
 ACME_THUMBPRINT = "3I8TlbMUUaYYJBGRviuy4tINvW-uULY3MvqtW2Xmt_g"
+# Фирмата, в която влизат фактурите от БулВход (БУЛАДМИН ЕООД). Документ от друг доставчик се отказва.
+BULADMIN_EIK = "209083825"
 # Общият вход id.buladmin.eu. Тайната BULADMIN_ID_SECRET е същата като USLUGA_CLOUD_TAYNA в id; без нея входът е изключен.
 BULADMIN_ID_ORIGIN = "https://id.buladmin.eu"
 

@@ -15,6 +15,11 @@ export class LichniDanni extends WorkerEntrypoint {
   obrabotvane(chovek) { return obrabotvane(new GraphStore(this.env), chovek); }
 }
 
+// Само за БулВход, също през вътрешна връзка: фактурите от името на БУЛАДМИН влизат в профила на фирмата с общата номерация.
+export class Fakturi extends WorkerEntrypoint {
+  zapishi(dokument) { return app(this.env).bulvhod(dokument); }
+}
+
 export default {
   fetch(request, env, ctx) {
     return app(env)(request, ctx);

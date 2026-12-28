@@ -5,6 +5,7 @@ import {
   addDays, computeTotals, CURRENCIES, DEFAULT_COMPANY, DOC_TYPES, nextCashOrder, nextNumber, NOTE_TYPES, parseJson, PAYABLE_TYPES, paymentStatusOf, REFUND_TYPES, TAX_DOCS, validateBankAccounts,
   validateLines,
 } from './documents.js';
+import { ACTOR, checkBulvhod, snapshot, toDocument } from './bulvhod.js';
 import { renderEmail } from './email.js';
 import { beginLogin, completeLogin, isProvider } from './oauth.js';
 import {
@@ -41,6 +42,7 @@ const PLATFORM_ADMIN = 'Администратор на БУЛАДМИН';
 const ORG_HEADER = 'x-org';
 const MAX_ATTACHMENT_BYTES = 3 * 1024 * 1024;
 const MAX_RECIPIENTS = 5;
+const BULVHOD_ONLY = 'Документът е издаден от БулВход. Плащанията и сторнирането се отбелязват в операторския панел на БулВход и се виждат тук.';
 const SENDABLE = ['Издаден', 'Приета', 'Отказана'];
 const PLAN_FEATURES = Object.keys(FEATURES);
 
@@ -111,7 +113,7 @@ const publicUser = (u) => ({
 
 // Сумите са във валутата на документа; полетата *Eur са равностойността в евро по курса на документа.
 function publicDocument(d) {
-  const { orgId, publicTokenHash, signedFileId, ...rest } = d;
+  const { orgId, publicTokenHash, signedFileId, sourceKey, sourceData, ...rest } = d;
   const currency = d.currency || 'EUR';
   const rate = currency === 'EUR' ? 1 : Number(d.exchangeRate) || 1;
   const eur = (n) => round2((Number(n) || 0) / rate);
@@ -131,6 +133,8 @@ function publicDocument(d) {
     totalEur: eur(d.total),
     paidAmountEur: eur(d.paidAmount),
     hasLink: !!publicTokenHash,
+    // Издаден от БулВход: листът и PDF се рисуват от тези данни, с вида от БулВход.
+    bulvhod: sourceKey ? parseJson(sourceData, null) : null,
   };
 }
 
@@ -818,7 +822,7 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
       const [invoice] = relatedId ? await ctx.db.find('documents', 'id', relatedId) : [];
       if (!invoice || invoice.orgId !== ctx.org.id || invoice.docType !== 'Фактура' || invoice.docStatus !== 'Издаден') {
         errors.relatedId = `${docType} трябва да е към издадена фактура.`;
-      }
+      } else if (invoice.sourceKey) errors.relatedId = BULVHOD_ONLY;
     }
     failIfErrors(errors);
     const company = ownCompany(ctx.org);
@@ -847,6 +851,7 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
 
   async function getDraft(ctx, id) {
     const doc = await getRecord(ctx, 'documents', id);
+    if (doc.sourceKey) throw new HttpError(409, BULVHOD_ONLY);
     if (doc.docStatus !== 'Чернова') {
       throw new HttpError(409, 'Издаден документ не може да се променя. Анулирайте го или издайте кредитно известие.');
     }
@@ -981,6 +986,7 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
   async function cancelDocument(request, id) {
     const ctx = await orgContext(request, { role: 'editor' });
     const doc = await getRecord(ctx, 'documents', id);
+    if (doc.sourceKey) throw new HttpError(409, BULVHOD_ONLY);
     if (doc.docStatus === 'Чернова' || doc.docStatus === 'Анулиран') throw new HttpError(409, 'Документът не е издаден.');
     if (Number(doc.paidAmount) > 0) throw new HttpError(409, 'Документът има плащания. Първо ги изтрийте или издайте кредитно известие.');
     if (TAX_DOCS.includes(doc.docType) && ctx.role !== ADMIN) throw new HttpError(403, 'Фактури и известия се анулират само от администратор.');
@@ -995,6 +1001,7 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
   async function deriveDocument(request, id) {
     const ctx = await orgContext(request, { role: 'editor' });
     const source = await getRecord(ctx, 'documents', id);
+    if (source.sourceKey) throw new HttpError(409, BULVHOD_ONLY);
     const { docType } = await readBody(request);
     const allowed = {
       'Оферта': ['Проформа фактура', 'Фактура'],
@@ -1502,7 +1509,7 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
     const [doc] = documentId ? await ctx.db.find('documents', 'id', documentId) : [];
     if (!doc || doc.orgId !== ctx.org.id || doc.docStatus !== 'Издаден' || ![...PAYABLE_TYPES, ...REFUND_TYPES].includes(doc.docType)) {
       errors.documentId = 'Плащане се отбелязва по издадена фактура, проформа или известие.';
-    }
+    } else if (doc.sourceKey) errors.documentId = BULVHOD_ONLY;
     const amount = round2(parseNumber(body.amount));
     if (!(amount > 0)) errors.amount = 'Въведете положителна сума.';
     const paidAt = clean(body.paidAt, 10) || today();
@@ -1539,10 +1546,123 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
   async function deletePayment(request, id) {
     const ctx = await orgContext(request, { role: 'admin' });
     const payment = await getRecord(ctx, 'payments', id);
+    if ((await getRecord(ctx, 'documents', payment.documentId)).sourceKey) throw new HttpError(409, BULVHOD_ONLY);
     await ctx.db.remove('payments', id);
     const updated = await recalcPaid(ctx, payment.documentId);
     await audit(ctx, 'documents', payment.documentId, 'Изтрито плащане', money(payment.amount, updated.currency || 'EUR'));
     return json({ document: publicDocument(updated) });
+  }
+
+  // --- Фактурите от БулВход ---
+
+  // Контрагентът е етажната собственост: по ЕИК, а без ЕИК по име. Съществуващ запис не се променя.
+  async function bulvhodCompany(ctx, buyer) {
+    const all = await ctx.db.find('companies', 'orgId', ctx.org.id);
+    const name = clean(buyer.ime, MAX_TEXT);
+    const found = all.find((c) => (buyer.eik ? c.eik === buyer.eik : !c.eik && c.name === name));
+    if (found) return found.id;
+    const stamp = nowIso();
+    const company = {
+      id: newId('companies'), orgId: ctx.org.id, name, relation: 'Клиент', eik: buyer.eik || '', mol: clean(buyer.mol, MAX_TEXT),
+      country: 'България', address: clean(buyer.adres, MAX_TEXT), notes: 'Добавен от БулВход', createdAt: stamp, updatedAt: stamp,
+    };
+    await ctx.db.create('companies', company);
+    await audit(ctx, 'companies', company.id, 'Създаден');
+    return company.id;
+  }
+
+  // В БулВход фактурата е или платена с един превод, или неплатена.
+  async function bulvhodPayment(ctx, doc, paid) {
+    const wanted = paid && { paidAt: paid.data, reference: clean(paid.referentsiya, MAX_TEXT) };
+    const existing = await ctx.db.find('payments', 'documentId', doc.id);
+    const same = (p) => wanted && p.paidAt === wanted.paidAt && (p.reference || '') === wanted.reference;
+    const keep = existing.find(same);
+    for (const p of existing) if (p !== keep) await ctx.db.remove('payments', p.id);
+    if (wanted && !keep) {
+      await ctx.db.create('payments', {
+        id: newId('payments'), orgId: ctx.org.id, documentId: doc.id, companyId: doc.companyId, ...wanted, amount: Math.abs(Number(doc.total)),
+        method: 'Банков превод', cashOrder: '', createdBy: ACTOR.id, createdAt: nowIso(),
+      });
+    }
+    const changed = existing.length !== (keep ? 1 : 0) || (wanted && !keep);
+    // Сумата в документа се сверява и без промяна: предишен запис може да е прекъснал по средата.
+    if (!changed && round2(Number(doc.paidAmount) || 0) === (wanted ? Math.abs(Number(doc.total)) : 0)) return;
+    await recalcPaid(ctx, doc.id);
+    await audit(ctx, 'documents', doc.id, wanted ? 'Плащане' : 'Изтрито плащане', money(Math.abs(Number(doc.total))));
+  }
+
+  // Записва документ от БулВход и връща номера му. Повторен запис със същия ключ обновява същия документ и пази номера,
+  // затова прекъсната заявка се повтаря спокойно. Без `nomer` се взима следващият от общата поредица, но не под `nayMalko`.
+  async function saveBulvhod(d) {
+    const problem = checkBulvhod(d);
+    if (problem) throw new HttpError(422, problem);
+    const { eik } = d.danni.i.faktura.prodavach;
+    if (!env.BULADMIN_EIK || eik !== env.BULADMIN_EIK) throw new HttpError(403, `Доставчикът с ЕИК ${eik} не е БУЛАДМИН.`);
+    const [org] = await store.find('orgs', 'eik', eik);
+    if (!org) throw new HttpError(404, `В Cloud няма фирма с ЕИК ${eik}.`);
+    if (org.orgStatus === 'Спряна' || (org.dbStatus && org.dbStatus !== 'Готова')) throw new HttpError(409, `Фирмата „${org.name}“ в Cloud е спряна или не е готова.`);
+    const ctx = { org, db: orgDb(org), user: ACTOR };
+    await ctx.db.ensureColumns('documents');
+
+    let relatedId = '';
+    let invoiceNumber;
+    if (d.danni.k) {
+      const [invoice] = await ctx.db.find('documents', 'sourceKey', d.kam);
+      if (!invoice?.number) throw new HttpError(409, 'Фактурата към това кредитно известие още не е в Cloud.');
+      relatedId = invoice.id;
+      invoiceNumber = invoice.number;
+    }
+    let [doc] = await ctx.db.find('documents', 'sourceKey', d.klyuch);
+    if (d.nomer && doc?.number && doc.number !== d.nomer) throw new HttpError(409, `Документът вече е в Cloud с номер ${doc.number}, а в БулВход е ${d.nomer}.`);
+    const taken = async (number) => (await ctx.db.find('documents', 'number', number)).find((x) => x.orgId === org.id && TAX_DOCS.includes(x.docType) && x.id !== doc?.id);
+    const refuseTaken = (other) => { throw new HttpError(409, `Номер ${d.nomer} вече е зает в Cloud: ${other.docType.toLowerCase()} за ${other.companyName || 'друг получател'}.`); };
+    if (d.nomer && !doc?.number) {
+      const other = await taken(d.nomer);
+      if (other) refuseTaken(other);
+    }
+
+    const values = { ...toDocument(d), relatedId };
+    const stamp = nowIso();
+    if (!doc) {
+      doc = {
+        id: newId('documents'), orgId: org.id, sourceKey: d.klyuch, number: '', docStatus: 'Чернова', advance: 'Не', dealId: '', ...values,
+        companyId: await bulvhodCompany(ctx, d.danni.i.faktura.kupuvach), paidAmount: 0, paymentStatus: 'Неплатен', createdBy: ACTOR.id, createdAt: stamp, updatedAt: stamp,
+      };
+      await ctx.db.create('documents', doc);
+    }
+    let { number } = doc;
+    if (!number && d.nomer) {
+      number = d.nomer;
+      await ctx.db.update('documents', doc.id, { number });
+      const other = await taken(number);
+      if (other) {
+        await ctx.db.update('documents', doc.id, { number: '' });
+        refuseTaken(other);
+      }
+    } else if (!number) {
+      const invoiceStart = Math.max(Number(org.invoiceStart) || 1, Number(d.nayMalko) || 1);
+      number = await assignNumber(ctx, { ...doc, ...values }, { invoiceStart });
+    }
+    const sourceData = snapshot(d.danni, number, invoiceNumber);
+    if (doc.docStatus !== 'Издаден' || doc.sourceData !== sourceData) {
+      const patch = { ...values, number, docStatus: 'Издаден', sourceData, issuedAt: doc.issuedAt || stamp, updatedAt: stamp };
+      await ctx.db.update('documents', doc.id, patch);
+      doc = { ...doc, ...patch };
+      await audit(ctx, 'documents', doc.id, `Издаден ${doc.docType} № ${number}`, 'От БулВход');
+    }
+    if (!d.danni.k) await bulvhodPayment(ctx, doc, d.plateno);
+    return { nomer: number };
+  }
+
+  // Отказът се връща като текст, който операторът на БулВход вижда; неочаквана грешка се повтаря от БулВход.
+  async function bulvhod(d) {
+    try {
+      return await saveBulvhod(d);
+    } catch (err) {
+      if (err instanceof HttpError) return { greshka: err.message };
+      console.error('bulvhod', err.message);
+      throw new Error('Cloud save failed');
+    }
   }
 
   // --- Регистрация на организация ---
@@ -2232,7 +2352,9 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
         if (a.orgId !== org.id || a.activityStatus !== 'Предстои' || !a.dueDate || a.dueDate > day) continue;
         add(a.assignedTo, [a.dueDate < day ? 'Просрочена задача' : 'Задача за днес', `${a.subject} (срок ${formatDay(a.dueDate)})`]);
       }
-      const overdue = documents.filter((d) => d.orgId === org.id && d.docType === 'Фактура' && d.docStatus === 'Издаден'
+      // Сторнирана фактура от БулВход не чака плащане.
+      const reversed = new Set(documents.filter((d) => d.sourceKey && d.relatedId).map((d) => d.relatedId));
+      const overdue = documents.filter((d) => d.orgId === org.id && !reversed.has(d.id) && d.docType === 'Фактура' && d.docStatus === 'Издаден'
         && d.paymentStatus !== 'Платен' && d.dueDate && d.dueDate < day);
       for (const d of overdue) {
         for (const admin of admins) {
@@ -2564,6 +2686,8 @@ export function createApp({ env, store, fetchImpl = (...args) => fetch(...args),
   };
   // Ежедневните напомняния се пускат от Cloudflare Cron (виж index.js).
   handle.digest = dailyDigest;
+  // Фактурите от БулВход идват през вътрешна връзка (Fakturi в index.js), не по интернет.
+  handle.bulvhod = bulvhod;
   // Вносът от ЦАИС ЕОП се пуска от scripts/eop-import.mjs (GitHub Actions), не от Worker-а.
   handle.eopImport = eopImport;
   return handle;

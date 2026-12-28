@@ -1,0 +1,28 @@
+/* Лист за печат: отчети, справки, квитанции. Същият файл влиза и в свалените документи. */
+.list { background: #fff; color: #10294c; padding: clamp(20px, 5vw, 56px); max-width: 860px; font: 400 14px/21px Onest, "Segoe UI", Arial, sans-serif; border: 1px solid #ddd8cb; }
+.list > header { display: flex; justify-content: space-between; gap: 24px; flex-wrap: wrap; border-bottom: 6px solid #b5862a; padding-bottom: 16px; margin-bottom: 20px; }
+.list > header img, .list > header svg { width: 170px; height: auto; }
+.list > header p { margin: 0; color: #4a5a75; max-width: 320px; }
+.list h2 { font-size: 23px; line-height: 29px; letter-spacing: -.02em; margin: 0 0 4px; }
+.list h3 { font-size: 16px; line-height: 22px; margin: 22px 0 6px; }
+.list p { margin: 0 0 8px; }
+.list table { width: 100%; border-collapse: collapse; }
+.list th, .list td { border-bottom: 1px solid #ddd8cb; padding: 5px 8px; text-align: left; vertical-align: top; }
+.list th { background: #f3efe6; font-weight: 600; font-size: 13px; }
+.list .n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.list .grupa td { font-weight: 600; }
+.list .d { white-space: nowrap; }
+.list .red td:first-child { padding-left: 26px; }
+.list .obshto td { font-weight: 700; border-top: 2px solid #10294c; border-bottom: 0; }
+.list .prazen td { height: 44px; }
+.list .s { color: #4a5a75; font-size: 13px; line-height: 18px; }
+.list .podpisi { display: flex; flex-wrap: wrap; gap: 32px; margin-top: 36px; }
+.list .podpisi span { flex: 1 1 200px; border-top: 1px solid #85806f; padding-top: 6px; }
+@media print { @page { size: A4; margin: 14mm; } body { margin: 0; } .list { border: 0; padding: 0; max-width: none; } .list tr { break-inside: avoid; } }
+.list .koloni { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; margin: 18px 0; }
+.list .koloni p { margin: 0; }
+.list .sbor { width: min(100%, 340px); margin: 6px 0 14px auto; }
+.list .kutiya { display: flex; justify-content: space-between; gap: 24px; background: #f3efe6; border-left: 12px solid #b5862a; padding: 18px 20px; margin: 18px 0; }
+.list .kutiya p { margin: 0 0 3px; }
+.list .qr { width: 132px; height: 132px; flex: none; background: #fff; padding: 8px; }
+@media (max-width: 600px) { .list .kutiya { flex-wrap: wrap; } }
